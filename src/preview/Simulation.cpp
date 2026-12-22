@@ -32,6 +32,7 @@ void Simulation::reset(const GameIndex &source, bool skipStartingActions)
 {
     *this = Simulation{};
     index = source;
+    network = NetLayout::build(index);
     QString start, actions;
     QStringList visible;
     ElementRef startup;
@@ -42,6 +43,7 @@ void Simulation::reset(const GameIndex &source, bool skipStartingActions)
         if (doc.kind == ResourceKind::Computer && !doc.malformed) {
             const auto id = root.attributes.value("id").trimmed().toCaseFolded();
             if (id.isEmpty()) continue;
+            mount(id,path,doc);
             for (const auto *key : {"ip","name"})
                 if (const auto alias = root.attributes.value(key).trimmed().toCaseFolded(); !alias.isEmpty() && !aliases.contains(alias)) aliases.insert(alias,id);
             for (const auto &e : doc.elements) {
@@ -209,7 +211,7 @@ bool Simulation::goalDone(const GameElement &goal) const
     if (type == "hasflag") return flags.contains(goal.attributes.value("target"));
     if (type == "getadmin") return admins.contains(targetOf(goal));
     if (type == "delay") return now - entered >= goal.attributes.value("time").toDouble();
-    return false;
+    return fileGoal(goal);
 }
 
 bool Simulation::ready() const
@@ -291,6 +293,7 @@ void Simulation::connectTo(const QString &id)
     if (stopped || node == connected) return;
     left = connected;
     connected = node;
+    cwd = "/";
     if (node.isEmpty()) record({index.computers.value(left),0},tr("断开连接 · ") + left);
     else {
         if (node != "playercomp" && !shown.contains(node)) reveal(node);
@@ -601,6 +604,7 @@ void Simulation::dispatch(ElementRef ref)
             } else label += tr(" · 时长无效");
         }
     }
+    else if (fileAction(ref,e,target)) return;
     else if (e.tag == "LoadMission") enter(e.target);
     else if (e.tag == "AddIRCMessage") {
         chat[target].append(a.value("Author") + "  ›  " + e.text);

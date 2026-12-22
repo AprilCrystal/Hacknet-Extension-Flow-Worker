@@ -25,7 +25,7 @@ NetMapView::NetMapView(SimulationHost *host) : m_host(host)
 void NetMapView::rebuild(const QString &root)
 {
     m_root = root;
-    m_layout = NetLayout::build(m_host->sim.index);
+    m_layout = m_host->sim.network;
     refresh();
 }
 

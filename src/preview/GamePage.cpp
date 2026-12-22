@@ -1,4 +1,5 @@
 #include "GamePage.h"
+#include "SystemPanel.h"
 #include "NetMapView.h"
 #include "SimulationHost.h"
 #include "ui/FileTabs.h"
@@ -242,6 +243,15 @@ GamePage::GamePage(FileTabs *tabs, SimulationHost *host) : m_tabs(tabs), m_host(
     mr->addStretch();
     mv->addLayout(mr);
     m_pages->addWidget(mission);
+    m_tabsBar->addTab(tr("系统"));
+    m_system = new SystemPanel(tabs,host);
+    m_pages->addWidget(m_system);
+    auto *scan = button(tr("扫描"),"gameScan");
+    actions->insertWidget(0,scan);
+    connect(scan,&QToolButton::clicked,this,[this] {
+        m_tabsBar->setCurrentIndex(m_pages->indexOf(m_system));
+        m_system->run("scan");
+    });
 
     split->addWidget(right);
     split->setStretchFactor(0, 3);
@@ -256,7 +266,7 @@ GamePage::GamePage(FileTabs *tabs, SimulationHost *host) : m_tabs(tabs), m_host(
     connect(names, &QCheckBox::toggled, this, [this](bool on) { m_map->labels = on; m_map->update(); });
     connect(all, &QCheckBox::toggled, this, [this](bool on) { m_map->undiscovered = on; m_map->update(); });
     connect(m_map, &NetMapView::activated, this, [this](const QString &id) {
-        m_tabsBar->setCurrentIndex(0);
+        if (m_pages->currentWidget()!=m_system) m_tabsBar->setCurrentIndex(0);
         m_host->act([id](Simulation &s) { s.connectTo(id); });
     });
     connect(m_map, &NetMapView::menuRequested, this, &GamePage::nodeMenu);
@@ -424,6 +434,7 @@ void GamePage::refresh()
         }
     }
     showNode();
+    if (m_pages->currentWidget()==m_system) m_system->refresh();
     int fresh = 0;
     for (int i = 0; i < sim.mails.size(); ++i) fresh += !m_read.contains(i);
     if (m_mails->count() != sim.mails.size() || m_missionKey.isEmpty()) {

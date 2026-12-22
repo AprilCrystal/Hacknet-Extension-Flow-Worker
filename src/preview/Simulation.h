@@ -1,5 +1,6 @@
 #pragma once
 #include "editor/EditService.h"
+#include "NetLayout.h"
 #include <QSet>
 
 namespace hefw {
@@ -9,6 +10,22 @@ class Simulation
 public:
     struct Event { ElementRef ref; QString message; double time; };
     GameIndex index;
+    // 仅在预览内存中存在。键为节点 ID、从虚拟根目录开始的路径。
+    struct VirtualFile {
+        QString text;
+        ElementRef origin;
+        bool sealed = false;
+    };
+    using Volume = QMap<QString,VirtualFile>;
+    QMap<QString,Volume> volumes;
+    NetLayout network;
+    QStringList console;
+    QString cwd = "/";
+    int filesRevision = 0;
+    QString currentNode() const { return connected.isEmpty() ? QStringLiteral("playercomp") : connected; }
+    QStringList ports(const QString &id) const;
+    void command(QString line);
+    void scan();
     double now = 0;
     QString mission, faction, theme, music;
     QMap<QString,qint64> ranks;
@@ -87,6 +104,10 @@ private:
     QString left;
     double entered = 0;
     QHash<QString,QString> aliases;
+    void print(QString text);
+    void mount(const QString &id, const QString &path, const GameResource &doc);
+    bool fileAction(ElementRef ref, const GameElement &e, const QString &target);
+    bool fileGoal(const GameElement &e) const;
     void reveal(const QString &id);
     void finishContract();
     void say(const QString &id, const QString &author, const QString &text, ElementRef ref = {}, double time = -1);

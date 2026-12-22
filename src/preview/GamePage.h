@@ -48,6 +48,7 @@ private:
     QString titleOf(const QString &mission) const;
     FileTabs *m_tabs;
     SimulationHost *m_host;
+    class SystemPanel *m_system;
     NetMapView *m_map;
     QListWidget *m_log, *m_mails, *m_goals;
     QTabBar *m_tabsBar, *m_services, *m_parts;

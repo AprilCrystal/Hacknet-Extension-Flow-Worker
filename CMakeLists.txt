@@ -16,7 +16,7 @@ target_link_libraries(hefw_xml PUBLIC Qt6::Core PRIVATE tree_xml)
 add_library(hefw_project STATIC src/project/Project.cpp src/project/Project.h)
 add_custom_target(hefw_definitions COMMAND "${CMAKE_COMMAND}" -E copy_directory
     "${PROJECT_SOURCE_DIR}/definitions" "${CMAKE_CURRENT_BINARY_DIR}/definitions")
-add_library(hefw_game STATIC src/publishing/Publisher.cpp src/game/Definitions.cpp src/game/VanillaAdapter.cpp src/game/Pathfinder.cpp src/game/Content.cpp src/preview/Simulation.cpp src/preview/NetLayout.cpp src/preview/Diagnostics.cpp)
+add_library(hefw_game STATIC src/publishing/Publisher.cpp src/game/Definitions.cpp src/game/VanillaAdapter.cpp src/game/Pathfinder.cpp src/game/Content.cpp src/preview/Simulation.cpp src/preview/VirtualSystem.cpp src/preview/NetLayout.cpp src/preview/Diagnostics.cpp)
 add_library(hefw_layout STATIC src/layout/FlowLayout.cpp)
 target_link_libraries(hefw_layout PUBLIC hefw_game)
 if(WIN32)
@@ -46,7 +46,7 @@ find_path(MEDIA_ROOT include/qt6/QtMultimedia/QMediaPlayer
     HINTS "${PROJECT_SOURCE_DIR}/build/packages/ucrt64" "$ENV{UCRT64_ROOT}" REQUIRED)
 add_library(hefw_ui STATIC src/preview/PreviewPanel.h src/preview/PreviewPanel.cpp
     src/preview/SimulationHost.h src/preview/SimulationHost.cpp src/preview/GameLook.h src/preview/GameLook.cpp
-    src/preview/NetMapView.h src/preview/NetMapView.cpp src/preview/GamePage.h src/preview/GamePage.cpp
+    src/preview/NetMapView.h src/preview/NetMapView.cpp src/preview/GamePage.h src/preview/GamePage.cpp src/preview/SystemPanel.cpp src/preview/SystemPanel.h
     src/ui/MainWindow.cpp src/ui/MainWindow.h
     src/ui/CallsPanel.cpp src/ui/CallsPanel.h
     src/ui/GamePanel.cpp src/ui/GamePanel.h

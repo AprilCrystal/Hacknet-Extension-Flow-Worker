@@ -1906,6 +1906,69 @@ private slots:
             for (const auto &id : map.order) QVERIFY(QRectF(0,0,1,1).contains(map.position(id,sort,seen)));
     }
 
+    void nodeSystem()
+    {
+        using namespace hefw;
+        QTemporaryDir dir;
+        auto put = [&](QString path,QByteArray data) {
+            QFile file(dir.filePath(path));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(data),data.size());
+        };
+        put("ExtensionInfo.xml","<ExtensionInfo><Name>Demo</Name><StartingVisibleNodes>a</StartingVisibleNodes>"
+            "<StartingActions>boot.xml</StartingActions></ExtensionInfo>");
+        put("a.xml","<Computer id='a' name='Relay'><dlink target='b'/><ports>22, 80</ports>"
+            "<file path='home/inbox' name='note 1.txt'>Hello &amp; &lt;tag&gt; 10.0.0.2</file>"
+            "<encryptedFile path='sys' name='x'>hidden</encryptedFile></Computer>");
+        put("b.xml","<Computer id='b' ip='10.0.0.2'><dlink target='a'/><file path='home' name='b.txt'>B</file></Computer>");
+        put("boot.xml","<ConditionalActions><Instantly><AddAsset TargetComp='a' TargetFolderpath='log' FileName='events' FileContents='start'/>"
+            "<AppendToFile TargetComp='a' TargetFolderpath='log' TargetFilename='events'>!</AppendToFile></Instantly></ConditionalActions>");
+        const auto project = Project::importExtension(dir.path());
+        QSettings settings(dir.filePath("ui.ini"),QSettings::IniFormat);
+        MainWindow window(settings);
+        window.resize(1480,900);
+        window.show();
+        window.openProject(project.file);
+        auto *host = window.findChild<SimulationHost *>();
+        QTRY_VERIFY(host->sim.shown.contains("a"));
+        auto &s = host->sim;
+        window.findChild<QToolButton *>("playButton")->click();
+        auto *page = window.findChild<GamePage *>();
+        page->visit("a.xml");
+        QVERIFY(!s.shown.contains("b"));
+        page->findChild<QToolButton *>("gameScan")->click();
+        QVERIFY(s.shown.contains("b"));
+        QCOMPARE(s.volumes["a"]["/log/events"].text,"start!");
+        auto *tree = page->findChild<QTreeWidget *>("nodeFiles");
+        auto *input = page->findChild<QLineEdit *>("nodeCommand");
+        auto *text = page->findChild<QPlainTextEdit *>("nodeFileText");
+        QVERIFY(tree->isVisible() && input->isVisible());
+        auto select = [&](QString file) {
+            const auto items = tree->findItems(file,Qt::MatchExactly|Qt::MatchRecursive);
+            QCOMPARE(items.size(),1);
+            tree->setCurrentItem(items.first());
+        };
+        auto enter = [&](QString line) { input->setText(line); QTest::keyClick(input,Qt::Key_Return); };
+        select("x");
+        QVERIFY(!text->toPlainText().contains("hidden"));
+        select("note 1.txt");
+        QCOMPARE(text->toPlainText(),"Hello & <tag> 10.0.0.2");
+        enter("cd /home/inbox");
+        enter("cat note 1.txt");
+        QCOMPARE(s.console.last(),text->toPlainText());
+        enter("scp note 1.txt");
+        QVERIFY(s.volumes["playercomp"].contains("/home/note 1.txt"));
+        enter("rm note 1.txt");
+        QVERIFY(!s.volumes["a"].contains("/home/inbox/note 1.txt"));
+        enter("connect 10.0.0.2");
+        QCOMPARE(s.connected,"b");
+        QCOMPARE(s.cwd,"/");
+        QCOMPARE(text->toPlainText(),"B");
+        host->reset();
+        QVERIFY(s.volumes["a"].contains("/home/inbox/note 1.txt"));
+        QVERIFY(!s.shown.contains("b") && s.console.isEmpty());
+    }
+
     void gamePreview()
     {
         using namespace hefw;

@@ -1,0 +1,48 @@
+{
+  "table": "functions",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "addFlags",
+      "value": "text"
+    },
+    {
+      "tag": "removeFlags",
+      "value": "text"
+    },
+    {
+      "tag": "setFaction",
+      "value": "faction"
+    },
+    {
+      "tag": "addRank"
+    },
+    {
+      "tag": "addRankSilent"
+    },
+    {
+      "tag": "addRankFaction",
+      "value": "faction"
+    },
+    {
+      "tag": "loadConditionalActions",
+      "value": "actions"
+    },
+    {
+      "tag": "playCustomSong",
+      "value": "music"
+    },
+    {
+      "tag": "playCustomSongImmediatley",
+      "value": "music"
+    },
+    {
+      "tag": "setHubServer",
+      "value": "computer"
+    },
+    {
+      "tag": "setAssetServer",
+      "value": "computer"
+    }
+  ]
+}

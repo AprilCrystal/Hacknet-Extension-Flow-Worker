@@ -1,0 +1,18 @@
+{
+  "table": "admins",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "basic"
+    },
+    {
+      "tag": "progress"
+    },
+    {
+      "tag": "fast"
+    },
+    {
+      "tag": "none"
+    }
+  ]
+}

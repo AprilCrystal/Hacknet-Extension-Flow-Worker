@@ -1,0 +1,21 @@
+{
+  "table": "Computer.DHSDaemon",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "agent",
+      "template": "agent name=\"\" pass=\"\"",
+      "attributes": {
+        "name": "text",
+        "pass": "text"
+      }
+    },
+    {
+      "tag": "user",
+      "template": "user name=\"\"",
+      "attributes": {
+        "name": "text"
+      }
+    }
+  ]
+}

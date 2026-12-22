@@ -1,0 +1,26 @@
+{
+  "table": "extension",
+  "version": "PF",
+  "entries": [
+    {
+      "tag": "Language",
+      "value": "enum:en-us|de-de|fr-be|ru-ru|es-ar|ko-kr|ja-jp|zh-cn"
+    },
+    {
+      "tag": "WorkshopPublishID"
+    },
+    {
+      "tag": "WorkshopVisibility",
+      "value": "enum:public|friends|private"
+    },
+    {
+      "tag": "StartingActions",
+      "description": "PF 新开局在节点加载完成后执行，读档时跳过"
+    },
+    {
+      "tag": "StartingVisibleNodes",
+      "value": "computers",
+      "description": "支持逗号、空白和斜杠分隔节点 ID"
+    }
+  ]
+}

@@ -25,6 +25,8 @@ public:
     explicit ScintillaEditor(QWidget *parent = nullptr);
     bool load(const QByteArray &bytes, bool xml, bool readOnly);
     bool save(const QString &path);
+    const QByteArray &original() const { return m_original; }
+    bool reload(const QByteArray &bytes);
     static bool saveGroup(const QList<ScintillaEditor *> &editors);
     bool isModified() const;
     QByteArray utf8() const override;

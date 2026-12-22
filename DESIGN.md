@@ -4,7 +4,7 @@
 
 - 项目采用 Qt 框架。
 - 第一阶段仅支持 Windows x64，使用现有 MSYS2 UCRT64 工具链。
-- 项目开源，暂不考虑商业化。具体开源许可证待定。
+- 项目开源，暂不考虑商业化。项目源码采用 [MIT 许可证](LICENSE)，第三方组件见 [致谢](ACKNOWLEDGEMENTS.md)。
 - 界面优先中文，预留英文翻译。采用自定义现代 IDE 风格，支持加载 Hacknet Theme 作为编辑器外观主题。
 - 源码编辑器选用原生 Scintilla。技术选型、模块职责和开发阶段见 [Qt 技术与代码架构](ARCHITECTURE.md)。
 

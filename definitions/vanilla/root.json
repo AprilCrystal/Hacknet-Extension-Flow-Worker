@@ -1,0 +1,77 @@
+{
+  "table": "root",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "ExtensionInfo"
+    },
+    {
+      "tag": "Computer",
+      "attributes": {
+        "id": "id",
+        "name": "text",
+        "ip": "text",
+        "security": "number",
+        "allowsDefaultBootModule": "bool"
+      },
+      "description": "网络节点，使用 id 供动作和任务引用",
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "tag": "mission",
+      "attributes": {
+        "activeCheck": "bool"
+      },
+      "description": "任务定义"
+    },
+    {
+      "tag": "ConditionalActions"
+    },
+    {
+      "tag": "CustomFaction",
+      "attributes": {
+        "id": "id",
+        "name": "text",
+        "playerVal": "number"
+      },
+      "description": "自定义阵营",
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "tag": "Faction"
+    },
+    {
+      "tag": "HubFaction"
+    },
+    {
+      "tag": "EntropyFaction"
+    },
+    {
+      "tag": "CustomTheme"
+    },
+    {
+      "tag": "Person",
+      "attributes": {
+        "id": "id",
+        "handle": "text",
+        "firstName": "text",
+        "lastName": "text",
+        "isMale": "bool"
+      }
+    },
+    {
+      "tag": "person",
+      "attributes": {
+        "id": "id",
+        "handle": "text",
+        "firstName": "text",
+        "lastName": "text",
+        "isMale": "bool"
+      }
+    }
+  ]
+}

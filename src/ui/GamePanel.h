@@ -1,5 +1,6 @@
 #pragma once
 #include "game/VanillaAdapter.h"
+#include "project/Identity.h"
 #include "layout/FlowLayout.h"
 #include <QFutureWatcher>
 #include <QTimer>
@@ -25,7 +26,7 @@ private:
     QString m_current;
     GameIndex m_index;
     QTimer m_delay;
-    struct Result { GameIndex index; FlowLayout flow; GameIndex valid; };
+    struct Result { IdentityBook identities; GameIndex index; FlowLayout flow; GameIndex valid; };
     GameIndex m_valid;
     QFutureWatcher<Result> m_job;
     quint64 m_revision = 0;

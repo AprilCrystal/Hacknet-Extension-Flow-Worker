@@ -70,6 +70,38 @@ bool FileTabs::saveWorkspace(QJsonObject next, bool record)
     return true;
 }
 
+void FileTabs::remapWorkspace(const QMap<QString,QString> &changes)
+{
+    auto remap = [&](QJsonObject layout) {
+        auto path = [&](QString original) { return changes.value(original,original); };
+        for (const auto &area : {QString("phases"),QString("axes"),QString("joins")}) {
+            auto entries = layout.value(area).toObject();
+            if (entries.isEmpty()) continue;
+            for (const auto &key : entries.keys()) {
+                auto entry = entries.value(key).toObject();
+                if (area == "phases") {
+                    auto members = entry["members"].toArray();
+                    for (int i=0;i<members.size();++i) members[i] = path(members.at(i).toString());
+                    entry["members"] = members;
+                } else {
+                    for (QString field : {"path","owner","section"})
+                        if (entry.contains(field)) entry[field] = path(entry.value(field).toString());
+                }
+                const auto next = area == "joins" ? path(key) : key;
+                if (next != key && entries.contains(next)) continue;
+                if (next != key) entries.remove(key);
+                entries[next] = entry;
+            }
+            layout[area] = entries;
+        }
+        return layout;
+    };
+    if (saveWorkspace(remap(m_workspace), false)) {
+        for (auto *history : {&m_undo,&m_redo})
+            for (auto &step : *history) if (step.isEmpty()) step.snapshot = remap(step.snapshot);
+    }
+}
+
 void FileTabs::addAxis(ElementRef ref, QString owner)
 {
     auto *e = EditService(m_index).element(ref);
@@ -88,7 +120,7 @@ void FileTabs::addAxis(ElementRef ref, QString owner)
     auto axes = next["axes"].toObject();
     m_focus = "@axis/" + id();
     axes[m_focus] = QJsonObject{{"owner", owner}, {"path", ref.path}, {"tag", e->tag},
-                               {"ordinal", ref.id}, {"x", visibleMap() ? visibleMap()->freeColumn(owner) : 1200.}, {"y", y}};
+                               {"uuid", e->uuid}, {"ordinal", ref.id}, {"x", visibleMap() ? visibleMap()->freeColumn(owner) : 1200.}, {"y", y}};
     next["axes"] = axes;
     if (!saveWorkspace(next))
         m_focus.clear();
@@ -198,6 +230,42 @@ void FileTabs::layoutMenu(QMenu *menu, QString path, int index, QStringList sele
         auto owner = s.floating() ? s.owner : path;
         if (auto *e = EditService(m_index).element(ref); e && e->role == Role::Action)
             menu->addAction(tr("创建游离时间轴"), this, [this, ref, owner] { addAxis(ref, owner); });
+    }
+    // Orphaned anchors remain in the workspace until explicitly reassigned.
+    if (index > 0 && (action || n.kind == K::Condition)) {
+        auto groups = m_workspace.value("groups").toObject();
+        QSet<QString> present;
+        for (const auto &section : flow->sections)
+            for (const auto &node : section.nodes) present << node.key;
+        QMenu *repair = nullptr;
+        auto submenu = [&] {
+            if (!repair) repair = menu->addMenu(tr("重新关联未定位的布局"));
+            return repair;
+        };
+        const auto anchor = n.kind == K::Trigger ? s.nodes.at(index-1).key : n.key;
+        for (auto old : groups.keys()) {
+            if (present.contains(old) || groups.contains(anchor)) continue;
+            submenu()->addAction(tr("Group · %1").arg(groups.value(old).toString()),this,[this,old,anchor] {
+                auto next = m_workspace;
+                auto g = next["groups"].toObject();
+                g.insert(anchor,g.take(old));
+                next["groups"] = g;
+                saveWorkspace(next);
+            });
+        }
+        auto axes = m_workspace.value("axes").toObject();
+        for (auto key : axes.keys()) {
+            if (!action || std::any_of(flow->sections.cbegin(),flow->sections.cend(),
+                [&](const auto &section){ return section.path == key; })) continue;
+            auto a = axes.value(key).toObject();
+            auto *e = EditService(m_index).element({n.path,n.ordinal});
+            if (!e || e->role != Role::Action) continue;
+            a["path"] = n.path;
+            a["uuid"] = e->uuid;
+            a["ordinal"] = n.ordinal;
+            submenu()->addAction(tr("游离轴 · %1 · %2").arg(a["tag"].toString(),key.right(6)),this,
+                [update,key,a,tag=e->tag]() mutable { a["tag"] = tag; update("axes",key,a); });
+        }
     }
     if (n.group >= 0) {
         auto key = s.groupKeys.at(n.group);

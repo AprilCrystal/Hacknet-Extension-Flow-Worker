@@ -1,0 +1,83 @@
+{
+  "table": "extension",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "StartingActions",
+      "value": "actions"
+    },
+    {
+      "tag": "StartingMission",
+      "value": "mission"
+    },
+    {
+      "tag": "Faction",
+      "value": "factionFile"
+    },
+    {
+      "tag": "Name"
+    },
+    {
+      "tag": "Description"
+    },
+    {
+      "tag": "Language"
+    },
+    {
+      "tag": "AllowSaves",
+      "value": "bool"
+    },
+    {
+      "tag": "StartingVisibleNodes"
+    },
+    {
+      "tag": "StartsWithTutorial",
+      "value": "bool"
+    },
+    {
+      "tag": "HasIntroStartup",
+      "value": "bool"
+    },
+    {
+      "tag": "StartingTheme",
+      "value": "theme"
+    },
+    {
+      "tag": "IntroStartupSong",
+      "value": "music"
+    },
+    {
+      "tag": "IntroStartupSongDelay"
+    },
+    {
+      "tag": "SequencerSpinUpTime"
+    },
+    {
+      "tag": "ActionsToRunOnSequencerStart",
+      "value": "actions"
+    },
+    {
+      "tag": "SequencerFlagRequiredForStart"
+    },
+    {
+      "tag": "SequencerTargetID",
+      "value": "computer"
+    },
+    {
+      "tag": "WorkshopDescription"
+    },
+    {
+      "tag": "WorkshopVisibility"
+    },
+    {
+      "tag": "WorkshopTags"
+    },
+    {
+      "tag": "WorkshopPreviewImagePath",
+      "value": "image"
+    },
+    {
+      "tag": "WorkshopLanguage"
+    }
+  ]
+}

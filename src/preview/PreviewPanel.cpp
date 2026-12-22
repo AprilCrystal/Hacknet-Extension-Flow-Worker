@@ -32,6 +32,7 @@ QToolButton *button(QHBoxLayout *bar, QString label, QString name)
 {
     auto *b = new QToolButton;
     b->setText(label);
+    b->setAccessibleName(label);
     b->setObjectName(name);
     bar->addWidget(b);
     return b;
@@ -130,7 +131,8 @@ PreviewPanel::PreviewPanel(FileTabs *tabs, QTabWidget *inspector, QTreeWidget *d
 {
     setObjectName("resourcePreview");
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(5,5,5,5);
+    layout->setContentsMargins(8,8,8,8);
+    layout->setSpacing(6);
     m_mode = combo(layout,"previewMode");
     m_mode->addItems({"跟随选中项","IRC / DHS","节点地图","主题","BGM / 图片","PF / Mod"});
     m_source = combo(layout,"previewResource");
@@ -149,18 +151,24 @@ PreviewPanel::PreviewPanel(FileTabs *tabs, QTabWidget *inspector, QTreeWidget *d
     m_state = new QTabWidget;
     auto *state = new QWidget;
     auto *v = new QVBoxLayout(state);
-    v->setContentsMargins(3,3,3,3);
+    v->setContentsMargins(6,4,6,4);
+    v->setSpacing(4);
     auto *bar = new QHBoxLayout;
-    bar->setSpacing(2);
+    bar->setSpacing(4);
     v->addLayout(bar);
     m_clock = new QLabel;
-    m_clock->setMinimumWidth(25);
+    m_clock->setMinimumWidth(40);
+    m_clock->setStyleSheet("color:#e9bb80; padding-left:2px;");
     m_clock->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     bar->addWidget(m_clock,1);
     m_next = button(bar,"下一刻","simulationNext");
     m_complete = button(bar,"完成任务","simulationComplete");
     auto *adjust = button(bar,"调整","simulationAdjust");
     auto *reset = button(bar,"重置","simulationReset");
+    for (auto *b : {m_next,m_complete,adjust,reset})
+        b->setStyleSheet("QToolButton { background:#303337; border:1px solid #42464c; padding:3px 4px; }"
+                         "QToolButton:hover { background:#40464e; } QToolButton:focus { border-color:#e5ad63; }"
+                         "QToolButton:disabled { background:#27292d; color:#898f97; border-color:#32353b; }");
     m_tree = new QTreeWidget;
     m_tree->setObjectName("simulationState");
     m_tree->setHeaderHidden(true);
@@ -253,6 +261,11 @@ void PreviewPanel::modify()
 {
     QMenu menu(this);
     menu.addAction("触发选中项",this,&PreviewPanel::applySelection);
+    if (m_tabs->pathfinder())
+        menu.addAction("PF · 重置并跳过 StartingActions（模拟读档）",this,[this]{
+            m_sim.reset(m_tabs->index(),true);
+            paintState();
+        });
     auto *conditions = menu.addMenu("手动满足条件");
     conditions->setEnabled(!m_sim.waiting.isEmpty());
     for (int i=0;i<m_sim.waiting.size();++i) {
@@ -393,7 +406,7 @@ void PreviewPanel::paintPreview()
         for (const auto &entry : mods.entries)
             if (entry.dll == path)
                 html += row(entry.kind,entry.name) + "<small style='color:#a3a8ad'>" +
-                    safe(entry.fields.isEmpty() ? entry.type : entry.fields.join(" · ")) + "</small>";
+                    safe((entry.fields.isEmpty() ? entry.type : entry.fields.join(" · ")) + (entry.content.isEmpty() ? QString() : " · 正文 " + entry.content)) + "</small>";
         show(html);
         return;
     }
@@ -436,7 +449,8 @@ void PreviewPanel::paintPreview()
         if (!e->customFields.isEmpty()) html += row("声明字段",e->customFields.join(" · "));
     }
     for (auto [key,v] : e->attributes.asKeyValueRange()) html += row(key,v);
-    if (!e->text.isEmpty()) html += row("内容",e->text);
+    if (!e->text.isEmpty()) html += row(e->contentField.isEmpty() ? QString("内容") : "正文 · " + e->contentField,e->text);
+    if (!e->portSummary.isEmpty()) html += title("PF 端口") + safe(e->portSummary.join("  /  "));
     if (doc->kind == ResourceKind::Theme) {
         html += title("主题配色");
         static const QRegularExpression rgb(R"(^\s*(\d{1,3})[, ]+\s*(\d{1,3})[, ]+\s*(\d{1,3}))");

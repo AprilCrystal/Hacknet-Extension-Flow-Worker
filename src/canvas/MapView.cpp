@@ -1,6 +1,7 @@
 #include "MapView.h"
 
 #include <QContextMenuEvent>
+#include <cmath>
 #include <QGraphicsRectItem>
 #include <QMenu>
 #include <QBuffer>
@@ -48,7 +49,7 @@ public:
     void hoverEnterEvent(QGraphicsSceneHoverEvent *event) override
     {
         QGraphicsRectItem::hoverEnterEvent(event);
-        const auto dest = data(3).toRectF();
+        const auto dest = data(3).toRectF().translated(pos()-data(4).toPointF());
         if (dest.isEmpty() || scene()->views().isEmpty()) return;
         auto *view = scene()->views().first();
         QString html = "<qt>" + node.tooltip.left(800).toHtmlEscaped().replace("\n","<br>");
@@ -81,7 +82,7 @@ public:
         const auto lod = QStyleOptionGraphicsItem::levelOfDetailFromTransform(p->worldTransform());
         auto line = [&](QString text, int y, QColor ink, int size, bool bold = false, int reserve = 0) {
             QFont font("Segoe UI");
-            font.setPixelSize(size);
+            font.setPixelSize(qBound(size,qRound(size/qMax(0.5,lod)),size+3));
             font.setBold(bold);
             p->setFont(font);
             p->setPen(ink);
@@ -99,34 +100,75 @@ public:
             p->setPen(color);
             p->drawText(QRect(176, 4, 28, 22), Qt::AlignCenter, folded ? "+" : "−");
         }
+        const bool jump = hover && !head && data(3).isValid();
+        if (jump) {
+            p->setPen(QPen(QColor("#ffbf62"),1.8));
+            const auto at = QPointF(r.right()-17,14);
+            p->drawLine(at-QPointF(6,0),at+QPointF(5,0));
+            p->drawPolyline(QPolygonF{at+QPointF(0,-5),at+QPointF(5,0),at+QPointF(0,5)});
+        }
         const bool mod = node.mod;
-        line(node.title, head ? 29 : 3, QColor("#ececec"), head ? 16 : 13, true, mod ? 24 : 0);
-        if (mod && lod >= 0.55) {
+        line(node.title, head ? 29 : (lod < 0.55 || node.detail.isEmpty() ? 13 : 3), QColor("#ececec"), head ? 16 : 13, true, mod || jump ? 24 : 0);
+        if (mod && !jump && lod >= 0.55) {
             p->setPen(QColor("#bc9ad6"));
             p->drawText(QRectF(r.width()-31, 3, 24, 21), Qt::AlignCenter, "PF");
         }
-        if (lod >= 0.55)
+        if (lod >= 0.55 && !node.detail.isEmpty())
             line(node.detail, head ? 54 : 24, head ? QColor("#b4b9bf") : color, 12);
     }
 };
 
-void arrow(QGraphicsScene *scene, const QList<QPointF> &points, QColor color, bool dashed = false)
+// Keep the head and stroke together so zoom, selection and axis movement
+// cannot separate them. Endpoints live in the same scene until its next clear.
+class Connector final : public QGraphicsPathItem
 {
-    QPainterPath path(points.first());
-    for (int i = 1; i < points.size(); ++i)
-        path.lineTo(points[i]);
-    auto *edge = scene->addPath(path, QPen(color, 1.4, dashed ? Qt::DashLine : Qt::SolidLine));
-    edge->setAcceptedMouseButtons(Qt::NoButton);
-    edge->setZValue(1);
-    auto end = points.last();
-    const auto unit = QLineF(points[points.size() - 2], end).unitVector();
-    const auto d = unit.p2() - unit.p1();
-    const auto n = QPointF(-d.y(), d.x());
-    auto *tip = scene->addPolygon(QPolygonF{end, end - 10*d + 5*n, end - 10*d - 5*n},
-                                  Qt::NoPen, color);
-    tip->setZValue(2);
-    tip->setAcceptedMouseButtons(Qt::NoButton);
-}
+public:
+    NodeItem *source, *target;
+    QPointF end, direction;
+    QColor ink;
+    bool dashed;
+
+    Connector(NodeItem *from, NodeItem *to, QList<QPointF> points, QColor color, bool dash)
+        : source(from), target(to), ink(color), dashed(dash)
+    {
+        points.erase(std::unique(points.begin(),points.end()),points.end());
+        if (points.size() < 2) return;
+        setAcceptedMouseButtons(Qt::NoButton);
+        setZValue(1);
+        end = points.last();
+        auto unit = [](QPointF v) { return v / std::hypot(v.x(),v.y()); };
+        direction = unit(end - points.at(points.size()-2));
+        QPainterPath line(points.first());
+        for (int i = 1; i+1 < points.size(); ++i) {
+            const auto p = points.at(i);
+            const auto in = p - points.at(i-1), out = points.at(i+1) - p;
+            const double r = qMin(7.,qMin(std::hypot(in.x(),in.y()),std::hypot(out.x(),out.y())) / 3);
+            line.lineTo(p - r*unit(in));
+            line.quadTo(p,p + r*unit(out));
+        }
+        line.lineTo(end);
+        setPath(line);
+    }
+    QRectF boundingRect() const override { return path().boundingRect().adjusted(-12,-12,12,12); }
+    void paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *) override
+    {
+        if (path().isEmpty()) return;
+        const bool active = (source && source->isSelected()) || (target && target->isSelected());
+        const auto color = active ? QColor("#ffbf62") : ink;
+        const double scale = QStyleOptionGraphicsItem::levelOfDetailFromTransform(p->worldTransform());
+        const double width = qBound(1.5,1.3/qMax(.1,scale),3.0);
+        p->setPen(QPen(color, active ? width+1.4 : width, dashed ? Qt::DashLine : Qt::SolidLine,
+                       Qt::RoundCap,Qt::RoundJoin));
+        p->setBrush(Qt::NoBrush);
+        p->drawPath(path());
+        auto d = direction * qBound(10.,10./qMax(.1,scale),16.);
+        auto n = QPointF(-d.y(),d.x()) * .48;
+        p->setPen(Qt::NoPen);
+        p->setBrush(color);
+        p->drawPolygon(QPolygonF{end,end-d+n,end-d-n});
+    }
+};
+
 }
 
 void MapView::setFlow(const FlowLayout &flow, const QString &only)
@@ -222,12 +264,25 @@ void MapView::arrangeSections()
 void MapView::rebuild()
 {
     const auto old = mapToScene(viewport()->rect().center());
+    QSet<QString> selection;
+    auto identity = [](const NodeItem *item) {
+        const auto &n = item->node;
+        return !n.viewId.isEmpty() ? n.viewId : item->section + "|" + n.key;
+    };
+    for (auto *item : scene()->selectedItems())
+        if (auto *node = dynamic_cast<NodeItem *>(item)) selection.insert(identity(node));
+    if (!m_drag.isEmpty()) viewport()->unsetCursor();
     m_drag.clear();
     m_parts.clear();
     scene()->clear();
     m_positions.clear();
     setRenderHint(QPainter::Antialiasing);
     arrangeSections();
+    QMap<QPair<int,int>,NodeItem *> nodes;
+    NodeItem *source = nullptr, *target = nullptr;
+    auto arrow = [&](QList<QPointF> points, QColor color, bool dash = false) {
+        scene()->addItem(new Connector(source,target,points,color,dash));
+    };
     for (int i = 0; i < m_flow.sections.size(); ++i) {
         const auto &s = m_flow.sections.at(i);
         if (!m_positions.contains(s.path))
@@ -254,6 +309,14 @@ void MapView::rebuild()
             for (const auto &edge : s.edges)
                 if (edge.from && !destinations.contains(edge.from))
                     destinations[edge.from] = s.nodes.at(edge.to).box.translated(origin);
+        // A fork has no unique jump target.
+        if (!folded) {
+            QSet<int> seen;
+            for (const auto &edge : s.edges) {
+                if (seen.contains(edge.from)) destinations.remove(edge.from);
+                seen.insert(edge.from);
+            }
+        }
         for (const auto &edge : std::as_const(m_flow.routes)) {
             if (edge.from != i) continue;
             const auto &dest = m_flow.sections.at(edge.to);
@@ -276,12 +339,16 @@ void MapView::rebuild()
                 }
             }
             item->setPos(origin + n.box.topLeft());
+            item->setData(4,item->pos());
             scene()->addItem(item);
+            nodes.insert({i,j},item);
+            if (selection.contains(identity(item))) item->setSelected(true);
         }
         if (folded) {
             collect();
             continue;
         }
+        source = target = nullptr;
         QMap<double, double> times;
         for (const auto &n : s.nodes)
             if (n.seconds > 0)
@@ -314,7 +381,7 @@ void MapView::rebuild()
             }
             if (j) {
                 const auto prev = s.groups.at(j - 1);
-                arrow(scene(), {{origin.x() + prev.right(), axis}, {box.left(), axis}}, QColor("#767c82"));
+                arrow({{origin.x() + prev.right(), axis}, {box.left(), axis}}, QColor("#767c82"));
             }
         }
         // Allocate side channels by span. Siblings may share their parent's
@@ -325,6 +392,8 @@ void MapView::rebuild()
         for (const auto &e : s.edges)
             ++fanout[e.from];
         for (const auto &edge : s.edges) {
+            source = nodes.value({i,edge.from});
+            target = nodes.value({i,edge.to});
             const auto &src = s.nodes.at(edge.from);
             const auto &dst = s.nodes.at(edge.to);
             const auto a = src.box.translated(origin);
@@ -332,24 +401,34 @@ void MapView::rebuild()
             QColor ink(edge.loop ? "#c18ddb" : "#89a4ae");
             if (!edge.from) {
                 if (edge.to == 1)
-                    arrow(scene(), {{a.right(), y + 56}, {b.left(), y + 56}}, ink);
+                    arrow({{a.right(), y + 56}, {b.left(), y + 56}}, ink);
                 continue;
             }
-            if (!edge.loop && a.top() == b.top() && b.left() > a.right()) {
-                arrow(scene(), {{a.right(), a.center().y()}, {b.left(), b.center().y()}}, QColor("#d3a364"));
+            const bool adjacent = qAbs(b.top()-a.top()) == 76;
+            if (!edge.loop && adjacent && src.kind == K::File && dst.kind == K::Condition &&
+                fanout[edge.from] > 1 && src.group == dst.group) {
+                const double y1 = s.upward ? a.top() : a.bottom();
+                const double y2 = s.upward ? b.bottom() : b.top();
+                const double mid = (y1+y2)/2;
+                arrow({{a.center().x(),y1},{a.center().x(),mid},{b.center().x(),mid},
+                       {b.center().x(),y2}},ink);
                 continue;
             }
-            if (!edge.loop && qAbs(b.top() - a.top()) == 68 && a.x() == b.x() && fanout[edge.from] == 1) {
-                arrow(scene(), {{a.center().x(), s.upward ? a.top() : a.bottom()},
+            if (!edge.loop && a.top() == b.top() && b.left() > a.right() && src.group == dst.group) {
+                arrow({{a.right(), a.center().y()}, {b.left(), b.center().y()}}, QColor("#d3a364"));
+                continue;
+            }
+            if (!edge.loop && adjacent && a.x() == b.x() && fanout[edge.from] == 1) {
+                arrow({{a.center().x(), s.upward ? a.top() : a.bottom()},
                                 {b.center().x(), s.upward ? b.bottom() : b.top()}}, ink);
                 continue;
             }
             if (a.x() != b.x()) {
                 const bool forward = b.left() > a.left();
-                const double x1 = forward ? a.right() + 24 : a.left() - 24;
-                const double x2 = forward ? b.left() - 24 : b.right() + 24;
-                const double track = s.upward ? a.top() - 10 : a.bottom() + 10;
-                arrow(scene(), {{forward ? a.right() : a.left(), a.center().y()}, {x1, a.center().y()},
+                const double x1 = forward ? a.right() + 36 : a.left() - 36;
+                const double x2 = forward ? b.left() - 40 : b.right() + 40;
+                const double track = s.upward ? a.top() - 14 : a.bottom() + 14;
+                arrow({{forward ? a.right() : a.left(), a.center().y()}, {x1, a.center().y()},
                                 {x1, track}, {x2, track}, {x2, b.center().y()},
                                 {forward ? b.left() : b.right(), b.center().y()}}, ink, edge.loop);
                 continue;
@@ -359,7 +438,7 @@ void MapView::rebuild()
             double x = 0;
             for (int channel = 0; channel < 8; ++channel) {
                 right = bool(channel % 2) != edge.loop;
-                const double gap = 22 + 10 * (channel / 2);
+                const double gap = 28 + 8 * (channel / 2);
                 x = right ? a.right() + gap : a.left() - gap;
                 if (std::none_of(tracks.cbegin(), tracks.cend(), [&](const Track &t) {
                     return t.x == x && t.parent != edge.from && low <= t.high && high >= t.low;
@@ -369,7 +448,7 @@ void MapView::rebuild()
             tracks.append({edge.from, low, high, x});
             if (!edge.loop && right)
                 ink = QColor("#91bba9");
-            arrow(scene(), {{right ? a.right() : a.left(), a.center().y()}, {x, a.center().y()},
+            arrow({{right ? a.right() : a.left(), a.center().y()}, {x, a.center().y()},
                             {x, b.center().y()}, {right ? b.right() : b.left(), b.center().y()}}, ink, edge.loop);
         }
         if (s.truncated) {
@@ -379,7 +458,22 @@ void MapView::rebuild()
         }
         collect();
     }
-    int lane = 0;
+    // A long return cannot travel vertically through another branch row.
+    // Reserve external channels by occupied span, reusing only disjoint runs.
+    QList<QList<QPair<double,double>>> channels;
+    auto externalX = [&](double a, double b) {
+        if (a > b) std::swap(a,b);
+        int lane = 0;
+        for (const auto &runs : std::as_const(channels)) {
+            if (std::none_of(runs.cbegin(),runs.cend(),[&](auto run) {
+                return run.first-10 <= b && run.second+10 >= a;
+            })) break;
+            ++lane;
+        }
+        if (lane == channels.size()) channels.append(QList<QPair<double,double>>{});
+        channels[lane].append({a,b});
+        return -46. - 14*lane;
+    };
     QMap<double, int> mergeTracks;
     for (const auto &route : std::as_const(m_flow.routes)) {
         const auto &src = m_flow.sections.at(route.from);
@@ -388,34 +482,45 @@ void MapView::rebuild()
             continue;
         const auto a = m_positions.value(src.path);
         const auto b = m_positions.value(dst.path);
-        const int target = m_folded.contains(dst.path) ? 0 : route.targetNode;
-        const auto box = dst.nodes.at(target).box.translated(b);
+        const int destination = m_folded.contains(dst.path) ? 0 : route.targetNode;
+        source = nodes.value({route.from,0});
+        target = nodes.value({route.to,destination});
+        const auto box = dst.nodes.at(destination).box.translated(b);
         const QColor ink(route.merge ? "#83c9ac" : route.branch || route.loop ? "#bc9ad6" : "#7798b2");
-        if (!src.phase.isEmpty() && src.phase == dst.phase && !route.loop) {
+        const bool sharedGap = a.y() == b.y() ||
+            (src.upward && !dst.upward && b.y()-a.y() == 188) ||
+            (dst.upward && !src.upward && a.y()-b.y() == 188);
+        if (!src.phase.isEmpty() && src.phase == dst.phase && !route.loop && sharedGap) {
             const int channel = route.merge ? mergeTracks[a.y()]++ % 3 : 0;
             const double track = a.y() + (src.upward ? (route.branch ? 144 : 126)
                                                       : (route.merge ? -16 - channel * 13 : -55));
             const auto start = a + QPointF(route.merge ? 126 + channel * 22 : route.branch ? 56 : 90,
                                            src.upward ? 84 : 0);
-            if (target) {
+            if (destination) {
                 const double x = box.left() - 36;
-                arrow(scene(), {start, {start.x(), track}, {x, track}, {x, box.center().y()},
+                arrow({start, {start.x(), track}, {x, track}, {x, box.center().y()},
                                 {box.left(), box.center().y()}}, ink);
             } else {
                 const double x = box.left() + (route.merge ? 156 : 68);
-                arrow(scene(), {start, {start.x(), track}, {x, track},
+                arrow({start, {start.x(), track}, {x, track},
                                 {x, dst.upward ? box.bottom() : box.top()}}, ink, route.branch && !route.merge);
             }
-        } else if (!route.branch && !route.loop && !target && a.x() == 0 && b.x() == 0 &&
+        } else if (!route.branch && !route.loop && !destination && a.x() == 0 && b.x() == 0 &&
                    route.to == route.from + 1 && dst.phase.isEmpty() && src.phase.isEmpty()) {
-            arrow(scene(), {a + QPointF(104, 84), b + QPointF(104, 0)}, ink);
+            arrow({a + QPointF(104, 84), b + QPointF(104, 0)}, ink);
         } else {
-            double x = -38 - 10 * (lane++ % 4);
             const double sy = src.phase.isEmpty() ? a.y() + 62 : a.y() + (src.upward ? 128 : -16);
             const double dy = dst.phase.isEmpty() ? b.y() - 14 : b.y() + (dst.upward ? 120 : -14);
+            const double x = externalX(sy,dy);
             const auto start = a + (src.phase.isEmpty() ? QPointF(0,62) : QPointF(62, src.upward ? 84 : 0));
-            arrow(scene(), {start, {start.x(), sy}, {x, sy}, {x, dy}, {box.left()-10, dy},
-                            {box.left()-10, box.center().y()}, {box.left(), box.center().y()}}, ink, route.branch);
+            if (destination) {
+                arrow({start,{start.x(),sy},{x,sy},{x,dy},{box.left()-34,dy},
+                       {box.left()-34,box.center().y()},{box.left(),box.center().y()}},ink,route.loop);
+            } else {
+                const double entry = box.left()+ (route.merge ? 156 : 96);
+                arrow({start,{start.x(),sy},{x,sy},{x,dy},{entry,dy},
+                       {entry,dst.upward ? box.bottom() : box.top()}},ink,route.branch || route.loop);
+            }
         }
     }
     m_content = scene()->itemsBoundingRect().adjusted(-18, -22, 18, 22);
@@ -464,11 +569,53 @@ void MapView::fit()
     centerOn(m_content.center());
 }
 
+void MapView::moveAxes(QPoint pos)
+{
+    auto at = mapToScene(pos);
+    auto delta = at - m_dragLast;
+    for (const auto &axis : std::as_const(m_drag))
+        for (auto *item : m_parts.value(axis))
+            item->moveBy(delta.x(), delta.y());
+    m_dragLast = at;
+}
+
+void MapView::fitSelection()
+{
+    QRectF bounds;
+    for (auto *item : scene()->selectedItems())
+        bounds |= item->sceneBoundingRect();
+    if (bounds.isEmpty()) return;
+    bounds.adjust(-54,-48,54,48);
+    zoom(qMin(120,int(100*qMin(viewport()->width()/bounds.width(),viewport()->height()/bounds.height()))));
+    centerOn(bounds.center());
+}
+
+void MapView::keyPressEvent(QKeyEvent *event)
+{
+    if (event->modifiers() == Qt::NoModifier && !m_positions.isEmpty()) {
+        switch (event->key()) {
+        case Qt::Key_Escape:
+            if (!m_drag.isEmpty()) rebuild();
+            else scene()->clearSelection();
+            return;
+        case Qt::Key_Home: alignStart(); return;
+        case Qt::Key_F:
+            if (scene()->selectedItems().isEmpty()) fit();
+            else fitSelection();
+            return;
+        }
+    }
+    QGraphicsView::keyPressEvent(event);
+}
+
 void MapView::toggle(const QString &path)
 {
+    const auto anchor = m_positions.value(path);
+    const auto center = mapToScene(viewport()->rect().center());
     if (!m_folded.remove(path))
         m_folded.insert(path);
     rebuild();
+    centerOn(center + m_positions.value(path) - anchor);
 }
 
 bool MapView::handleToggle(QPoint point)
@@ -477,14 +624,36 @@ bool MapView::handleToggle(QPoint point)
     if (!item)
         return false;
     const auto local = item->mapFromScene(mapToScene(point));
+    if (!item->head && local.x() >= item->rect().right()-30 && local.y() <= 28 && item->data(3).isValid()) {
+        const auto dest = item->data(3).toRectF().center()+item->pos()-item->data(4).toPointF();
+        centerOn(dest);
+        if (auto *next = dynamic_cast<NodeItem *>(scene()->itemAt(dest,transform()))) {
+            scene()->clearSelection();
+            next->setSelected(true);
+            m_picking = true;
+            emit elementPicked({next->node.path,next->node.ordinal});
+            m_picking = false;
+        }
+        return true;
+    }
     if (!item->head || local.x() < 172 || local.y() > 30) {
         if (item->head && item->node.kind == K::Floating) {
-            m_drag = item->section;
+            if (!item->isSelected()) {
+                scene()->clearSelection();
+                item->setSelected(true);
+            }
+            for (auto *part : scene()->selectedItems()) {
+                auto *selected = dynamic_cast<NodeItem *>(part);
+                if (selected && selected->node.kind == K::Floating)
+                    m_drag.append(selected->section);
+            }
             m_dragStart = m_dragLast = mapToScene(point);
             viewport()->setCursor(Qt::ClosedHandCursor);
             return true;
         }
+        m_picking = true;
         emit elementPicked({item->node.path, item->node.ordinal});
+        m_picking = false;
         return false;
     }
     const auto path = item->section;
@@ -494,6 +663,7 @@ bool MapView::handleToggle(QPoint point)
 
 void MapView::highlight(ElementRef ref)
 {
+    if (m_picking) return;
     scene()->clearSelection();
     QGraphicsItem *first = nullptr;
     for (auto *item : scene()->items()) {
@@ -573,6 +743,8 @@ void MapView::contextMenuEvent(QContextMenuEvent *event)
             alignStart();
         });
     }
+    if (!scene()->selectedItems().isEmpty())
+        menu.addAction(tr("聚焦选区"),this,&MapView::fitSelection);
     menu.addAction(tr("适应画布"), this, &MapView::fit);
     menu.addAction(tr("回到起点"), this, &MapView::alignStart);
     menu.exec(event->globalPos());

@@ -1,0 +1,34 @@
+{
+  "table": "mission",
+  "version": "PF",
+  "entries": [
+    {
+      "tag": "missionStart",
+      "attributes": {
+        "suppress": "bool"
+      },
+      "description": "扩展内 suppress 默认 true，false 时在任务解析阶段运行"
+    },
+    {
+      "tag": "nextMission",
+      "attributes": {
+        "IsSilent": "bool"
+      },
+      "description": "留空表示 NONE，IsSilent 控制是否发送后继邮件"
+    },
+    {
+      "tag": "posting",
+      "attributes": {
+        "title": "text",
+        "reqs": "text",
+        "requiredRank": "number",
+        "difficulty": "number",
+        "client": "text",
+        "target": "text"
+      }
+    },
+    {
+      "tag": "generationKeys"
+    }
+  ]
+}

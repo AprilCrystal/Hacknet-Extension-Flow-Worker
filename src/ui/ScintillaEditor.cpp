@@ -1,4 +1,5 @@
 #include <QFile>
+#include <QFileInfo>
 #include "ScintillaEditor.h"
 
 #include <QInputMethodEvent>
@@ -104,20 +105,28 @@ void ScintillaEditor::updateMargin()
 
 bool ScintillaEditor::load(const QByteArray &bytes, bool xml, bool readOnly)
 {
+    auto nextEncoding = QStringConverter::Utf8;
+    QByteArray nextBom;
     if (const auto encoding = QStringConverter::encodingForData(bytes)) {
-        m_encoding = *encoding;
-        const bool wide = m_encoding == QStringConverter::Utf16LE || m_encoding == QStringConverter::Utf16BE;
-        m_bom = bytes.left(m_encoding == QStringConverter::Utf8 ? 3 : wide ? 2 : 4);
+        nextEncoding = *encoding;
+        const bool wide = nextEncoding == QStringConverter::Utf16LE || nextEncoding == QStringConverter::Utf16BE;
+        nextBom = bytes.left(nextEncoding == QStringConverter::Utf8 ? 3 : wide ? 2 : 4);
     }
-    QStringDecoder decoder(m_encoding, QStringConverter::Flag::Stateless);
+    QStringDecoder decoder(nextEncoding, QStringConverter::Flag::Stateless);
     const QString text = decoder.decode(bytes);
     if (decoder.hasError())
         return false;
     for (QChar c : text)
         if (c.unicode() < 32 && !c.isSpace())
             return false;
+    m_encoding = nextEncoding;
+    m_bom = nextBom;
     m_original = bytes;
     m_loading = true;
+    ++m_revision;
+    m_delay.stop();
+    send(SCI_AUTOCCANCEL);
+    send(SCI_SETREADONLY,false);
     m_xml = xml;
     const int eol = text.indexOf('\r');
     send(SCI_SETEOLMODE, eol < 0 || (text.indexOf('\n') >= 0 && text.indexOf('\n') < eol)
@@ -131,6 +140,17 @@ bool ScintillaEditor::load(const QByteArray &bytes, bool xml, bool readOnly)
     m_loading = false;
     if (xml)
         parse();
+    return true;
+}
+
+bool ScintillaEditor::reload(const QByteArray &bytes)
+{
+    int row = send(SCI_GETFIRSTVISIBLELINE);
+    int pos = send(SCI_GETCURRENTPOS);
+    if (!load(bytes,m_xml,!QFileInfo(property("filePath").toString()).isWritable())) return false;
+    send(SCI_GOTOPOS,qMin(pos,int(send(SCI_GETLENGTH))));
+    send(SCI_SETFIRSTVISIBLELINE,row);
+    emit dirtyChanged();
     return true;
 }
 
@@ -242,17 +262,24 @@ bool ScintillaEditor::saveGroup(const QList<ScintillaEditor *> &editors)
     }
     for (size_t i = 0; i < pending.size(); ++i) {
         auto &current = pending[i];
-        if (current.file->commit())
+        QFile check(current.path);
+        bool unchanged = check.open(QIODevice::ReadOnly) && check.size() == current.editor->m_original.size()
+                         && check.readAll() == current.editor->m_original;
+        check.close();
+        if (unchanged && current.file->commit())
             continue;
         QStringList unrecovered;
         for (size_t j = 0; j < i; ++j) {
             auto &done = pending[j];
             const auto &old = done.editor->m_original;
             QSaveFile restore(done.path);
-            if (!restore.open(QIODevice::WriteOnly) || restore.write(old) != old.size() || !restore.commit())
+            QFile latest(done.path);
+            bool stillOurs = latest.open(QIODevice::ReadOnly) && latest.size() == done.data.size() && latest.readAll() == done.data;
+            latest.close();
+            if (!stillOurs || !restore.open(QIODevice::WriteOnly) || restore.write(old) != old.size() || !restore.commit())
                 unrecovered << done.path;
         }
-        QString reason = current.file->errorString();
+        QString reason = unchanged ? current.file->errorString() : tr("提交前文件被外部修改：%1").arg(current.path);
         if (!unrecovered.isEmpty())
             reason += tr("\n以下文件未能恢复：\n") + unrecovered.join("\n");
         QMessageBox::warning(current.editor, tr("保存失败"), reason);

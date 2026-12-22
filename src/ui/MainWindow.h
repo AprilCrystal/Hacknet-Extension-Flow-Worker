@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QSet>
 
 class QSettings;
 class QTreeView;
@@ -19,6 +20,7 @@ public:
     void openFile(const QString &path);
 
 protected:
+    void resizeEvent(QResizeEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
     bool eventFilter(QObject *object, QEvent *event) override;
@@ -32,11 +34,19 @@ private:
     QAction *m_switchTarget = nullptr;
     QTreeView *m_tree = nullptr;
     QLabel *m_target = nullptr;
+    void publishExtension();
+    QAction *m_publish = nullptr;
     QAction *m_closeProject = nullptr;
     QDockWidget *addPanel(const QString &id, const QString &title, QWidget *content,
                           Qt::DockWidgetArea area);
     QSettings &m_workspace;
     QByteArray m_defaultLayout;
+    QSet<QDockWidget *> m_collapsed;
+    void adaptPanels();
+    void updateLocation(const QString &path);
+    QLabel *m_location = nullptr;
+    QWidget *m_start = nullptr;
+    bool m_ready = false;
 };
 
 }

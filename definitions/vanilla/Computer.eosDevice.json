@@ -1,0 +1,20 @@
+{
+  "table": "Computer.eosDevice",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "file",
+      "template": "file path=\"home\" name=\"Data\"",
+      "attributes": {
+        "path": "text",
+        "name": "text"
+      }
+    },
+    {
+      "tag": "mail"
+    },
+    {
+      "tag": "note"
+    }
+  ]
+}

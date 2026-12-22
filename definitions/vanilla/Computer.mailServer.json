@@ -1,0 +1,15 @@
+{
+  "table": "Computer.mailServer",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "email",
+      "template": "email recipient=\"\" sender=\"\" subject=\"\"",
+      "attributes": {
+        "recipient": "text",
+        "sender": "text",
+        "subject": "text"
+      }
+    }
+  ]
+}

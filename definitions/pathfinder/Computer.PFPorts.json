@@ -1,0 +1,66 @@
+{
+  "table": "Computer.PFPorts",
+  "version": "PF",
+  "entries": [
+    {
+      "tag": "ssh",
+      "description": "PF 默认端口 22"
+    },
+    {
+      "tag": "ftp",
+      "description": "PF 默认端口 21"
+    },
+    {
+      "tag": "smtp",
+      "description": "PF 默认端口 25"
+    },
+    {
+      "tag": "web",
+      "description": "PF 默认端口 80"
+    },
+    {
+      "tag": "sql",
+      "description": "PF 默认端口 1433"
+    },
+    {
+      "tag": "medical",
+      "description": "PF 默认端口 104"
+    },
+    {
+      "tag": "torrent",
+      "description": "PF 默认端口 6881"
+    },
+    {
+      "tag": "ssl",
+      "description": "PF 默认端口 443"
+    },
+    {
+      "tag": "pacific",
+      "description": "PF 默认端口 192"
+    },
+    {
+      "tag": "rtsp",
+      "description": "PF 默认端口 554"
+    },
+    {
+      "tag": "transfer",
+      "description": "PF 默认端口 211"
+    },
+    {
+      "tag": "version",
+      "description": "PF 默认端口 9418"
+    },
+    {
+      "tag": "blizzard",
+      "description": "PF 默认端口 3724"
+    },
+    {
+      "tag": "eos",
+      "description": "PF 默认端口 3659"
+    },
+    {
+      "tag": "sigscramble",
+      "description": "PF 默认端口 32"
+    }
+  ]
+}

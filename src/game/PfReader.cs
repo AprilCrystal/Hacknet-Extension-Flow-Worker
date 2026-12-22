@@ -27,32 +27,80 @@ class PfReader {
         {"Replacements.ContentLoader.RegisterExecutor","ComputerExecutor"},
         {"Replacements.MissionLoader.RegisterExecutor","MissionExecutor"},
         {"Replacements.ExtensionInfoLoader.RegisterExecutor","ExtensionInfoExecutor"},
+        {"Replacements.ExtensionInfoLoader.AddLanguage","Language"},
         {"Command.CommandManager.RegisterCommand","Command"}, {"Port.PortManager.RegisterPort","Port"}
     };
     static bool PublicInstance(MethodDefinition m) { return m != null && m.IsPublic && !m.IsStatic; }
-    static bool Stored(ICustomAttributeProvider member) {
-        foreach (var a in member.CustomAttributes)
-            if (a.AttributeType.FullName == "Pathfinder.Util.XMLStorageAttribute")
-                return !a.Properties.Any(p => p.Name == "IsContent" && true.Equals(p.Argument.Value));
-        return false;
+    static void ReadStorage(ICustomAttributeProvider member, string name, TypeReference type,
+                            SortedDictionary<string,string> fields, ref string content, ref string contentKind) {
+        foreach (var a in member.CustomAttributes) {
+            if (a.AttributeType.FullName != "Pathfinder.Util.XMLStorageAttribute") continue;
+            var kind = a.Properties.Any(p => p.Name == "Converter") ? "text" : FieldKind(type);
+            if (a.Properties.Any(p => p.Name == "IsContent" && true.Equals(p.Argument.Value))) {
+                if (content == null) { content = name; contentKind = kind; }
+            } else if (!fields.ContainsKey(name)) fields[name] = kind;
+        }
+    }
+    static string FieldKind(TypeReference field) {
+        switch (field.FullName) {
+            case "System.Boolean": return "bool";
+            case "System.Int16": case "System.Int32": case "System.Int64":
+            case "System.UInt16": case "System.UInt32": case "System.UInt64":
+            case "System.Byte": case "System.SByte": case "System.Single":
+            case "System.Double": case "System.Decimal": return "number";
+        }
+        TypeDefinition local;
+        if (types.TryGetValue(field.FullName, out local) && local.IsEnum) {
+            var names = local.Fields.Where(x => x.IsLiteral && x.IsStatic).Take(128).Select(x => x.Name);
+            return "enum:" + String.Join("|", names);
+        }
+        return "text";
     }
     static void Add(string kind, string name, TypeReference type, string source) {
         if (String.IsNullOrWhiteSpace(name) || name.Length > 250) { unresolved++; return; }
         string cls = type == null ? "" : type.FullName;
         if (!seen.Add(kind + "|" + name + "|" + cls)) return;
         if (entries.Count >= 4096) throw new InvalidDataException();
-        var fields = new SortedSet<string>(StringComparer.Ordinal);
+        var fields = new SortedDictionary<string,string>(StringComparer.Ordinal);
         TypeDefinition t;
+        string content = null, contentKind = null;
+        bool delayable = false;
         string key = cls;
         for (int depth=0; depth<20 && types.TryGetValue(key, out t); depth++) {
             foreach (var f in t.Fields)
-                if (f.IsPublic && !f.IsStatic && Stored(f)) fields.Add(f.Name);
+                if (f.IsPublic && !f.IsStatic) ReadStorage(f,f.Name,f.FieldType,fields,ref content,ref contentKind);
             foreach (var p in t.Properties)
-                if (PublicInstance(p.GetMethod) && PublicInstance(p.SetMethod) && Stored(p)) fields.Add(p.Name);
+                if (PublicInstance(p.GetMethod) && PublicInstance(p.SetMethod)) ReadStorage(p,p.Name,p.PropertyType,fields,ref content,ref contentKind);
             if (t.BaseType == null) break;
             key = t.BaseType.FullName;
+            if (key == "Pathfinder.Action.DelayablePathfinderAction") delayable = true;
         }
-        entries.Add(new {kind, name, cls, source, fields = fields.Take(128).ToArray()});
+        entries.Add(new {kind, name, cls, source, content, contentKind, delayable, fields = fields.Keys.Take(128).ToArray(), fieldKinds = fields.Take(128).ToDictionary(p => p.Key,p => p.Value)});
+    }
+    // Recognize literal PortRecord initializers without invoking getters or constructors.
+    static void PortAttribute(TypeDefinition t, ICustomAttributeProvider member) {
+        var field = member as FieldDefinition;
+        var prop = member as PropertyDefinition;
+        var backing = prop == null ? null : "<" + prop.Name + ">k__BackingField";
+        var names = new HashSet<string>();
+        foreach (var m in t.Methods) {
+            if (!m.HasBody || !(m.IsConstructor || (prop != null && m == prop.GetMethod))) continue;
+            foreach (var i in m.Body.Instructions) {
+                var ctor = i.Operand as MethodReference;
+                if (i.OpCode != OpCodes.Newobj || ctor == null ||
+                    ctor.DeclaringType.FullName != "Pathfinder.Port.PortRecord") continue;
+                var next = i.Next;
+                if (next == null) continue;
+                var dest = next.Operand as FieldReference;
+                bool assigned = (next.OpCode == OpCodes.Stfld || next.OpCode == OpCodes.Stsfld) &&
+                                dest != null && (dest == field || dest.Name == backing);
+                if (!assigned && !(prop != null && m == prop.GetMethod && next.OpCode == OpCodes.Ret)) continue;
+                var arg = Argument(i,0);
+                if (arg != null && arg.OpCode == OpCodes.Ldstr) names.Add((string)arg.Operand);
+            }
+        }
+        if (names.Count == 1) Add("Port",names.First(),null,"attribute");
+        else unresolved++;
     }
     static void Attributes(TypeDefinition t, ICustomAttributeProvider member) {
         foreach (var a in member.CustomAttributes) {
@@ -68,7 +116,7 @@ class PfReader {
                     if (r.ReadUInt16() != 1) continue;
                     name = r.ReadString();
                 }
-            } else if (kind == "Port") { unresolved++; continue; }
+            } else if (kind == "Port") { PortAttribute(t,member); continue; }
             Add(kind, name, t, "attribute");
         }
     }
@@ -171,11 +219,9 @@ class PfReader {
             TypeReference type = generic == null ? null : generic.GenericArguments.FirstOrDefault();
             var p = Prev(i);
             string name = null;
-            if (kind == "Port") {
-                if (p != null && p.OpCode == OpCodes.Newobj) p = Prev(p);
-                var display = Prev(p);
-                var protocol = Prev(display);
-                if (display != null && display.OpCode == OpCodes.Ldstr && protocol != null && protocol.OpCode == OpCodes.Ldstr)
+            if (kind == "Port" || kind == "Language") {
+                var protocol = Argument(p != null && p.OpCode == OpCodes.Newobj ? p : i,0);
+                if (protocol != null && protocol.OpCode == OpCodes.Ldstr)
                     name = (string)protocol.Operand;
                 Add(kind,name,null,"call");
                 continue;

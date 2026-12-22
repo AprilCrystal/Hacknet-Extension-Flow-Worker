@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include "game/VanillaAdapter.h"
 #include "editor/EditService.h"
+#include "project/Identity.h"
 
 class QHBoxLayout;
 class QMenu;
@@ -12,6 +13,7 @@ class QStandardItemModel;
 
 namespace hefw {
 class ScintillaEditor;
+class ProjectGuard;
 class MapView;
 struct FlowLayout;
 
@@ -22,15 +24,20 @@ public:
     FileTabs(QWidget *map, const QIcon &icon, QWidget *parent = nullptr);
     void openFile(const QString &path, bool preview = false);
     void setProjectRoot(const QString &root, bool pf = false);
+    const QString &projectRoot() const { return m_root; }
     bool pathfinder() const { return m_pf; }
     void setPathfinder(bool pf) { m_pf = pf; emit diskChanged(); }
     void setGameIndex(const GameIndex &index);
+    IdentityBook identities;
+    QSet<QString> dirtyPaths() const;
     QMap<QString, QByteArray> buffers() const;
     void navigate(const QString &path, int line);
     void locate(ElementRef ref);
     QString applyChange(const Change &change);
     const GameIndex &index() const { return m_index; }
     bool saveAll();
+    void reviewChanges();
+    void clearDrafts();
     void setSplit(bool enabled);
     void highlight(ElementRef ref);
     MapView *activeMap() const;
@@ -38,6 +45,7 @@ public:
     QJsonObject workspace() const { return m_workspace; }
     bool saveWorkspace(QJsonObject next, bool record = true);
     void addAxis(ElementRef ref, QString owner = {});
+    void remapWorkspace(const QMap<QString,QString> &changes);
     void updateFlow(const FlowLayout &flow);
     void showMap();
     void openTimeline(const QString &section);
@@ -68,6 +76,12 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
+    friend class ProjectGuard;
+    ProjectGuard *guard;
+    void publishSaved();
+    void resetHistory(ScintillaEditor *text);
+    void openRecovered(const QString &path, const QByteArray &base);
+    void attachEditor(ScintillaEditor *text, bool xml, QString suffix);
     void addTab(QWidget *page, const QString &key, const QString &glyph);
     void connectMap(MapView *map);
     void refreshResource(MapView *view);

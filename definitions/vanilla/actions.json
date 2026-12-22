@@ -1,0 +1,264 @@
+{
+  "table": "actions",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "AddAsset",
+      "template": "AddAsset TargetComp=\"\" TargetFolderpath=\"home\" FileName=\"\" FileContents=\"\"",
+      "attributes": {
+        "TargetComp": "computer",
+        "TargetFolderpath": "text",
+        "FileName": "text",
+        "FileContents": "text"
+      }
+    },
+    {
+      "tag": "AddMissionToHubServer",
+      "template": "AddMissionToHubServer MissionFilepath=\"\" TargetComp=\"\"",
+      "attributes": {
+        "MissionFilepath": "mission",
+        "TargetComp": "computer",
+        "AssignmentTag": "text",
+        "StartsComplete": "bool"
+      },
+      "description": "发布任务"
+    },
+    {
+      "tag": "RemoveMissionFromHubServer",
+      "template": "RemoveMissionFromHubServer MissionFilepath=\"\" TargetComp=\"\"",
+      "attributes": {
+        "MissionFilepath": "mission",
+        "TargetComp": "computer"
+      },
+      "description": "移除任务"
+    },
+    {
+      "tag": "AddThreadToMissionBoard",
+      "template": "AddThreadToMissionBoard ThreadFilepath=\"\" TargetComp=\"\"",
+      "attributes": {
+        "ThreadFilepath": "file",
+        "TargetComp": "computer"
+      },
+      "description": "在任务板添加帖子"
+    },
+    {
+      "tag": "AddIRCMessage",
+      "template": "AddIRCMessage TargetComp=\"\" Author=\"\"",
+      "attributes": {
+        "TargetComp": "computer",
+        "Author": "text",
+        "Delay": "number"
+      }
+    },
+    {
+      "tag": "CopyAsset",
+      "template": "CopyAsset SourceComp=\"\" SourceFilePath=\"\" SourceFileName=\"\" DestComp=\"\" DestFilePath=\"\"",
+      "attributes": {
+        "SourceComp": "computer",
+        "SourceFilePath": "text",
+        "SourceFileName": "text",
+        "DestComp": "computer",
+        "DestFilePath": "text",
+        "DestFileName": "text"
+      }
+    },
+    {
+      "tag": "CrashComputer",
+      "template": "CrashComputer TargetComp=\"\"",
+      "attributes": {
+        "TargetComp": "computer",
+        "Delay": "number",
+        "CrashSource": "text",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "DeleteFile",
+      "template": "DeleteFile TargetComp=\"\" FilePath=\"\" FileName=\"\"",
+      "attributes": {
+        "TargetComp": "computer",
+        "FilePath": "text",
+        "FileName": "text",
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "SwitchToTheme",
+      "template": "SwitchToTheme ThemePathOrName=\"\"",
+      "attributes": {
+        "ThemePathOrName": "theme",
+        "Delay": "number",
+        "FlickerInDuration": "number",
+        "DelayHost": "computer"
+      },
+      "description": "切换主题"
+    },
+    {
+      "tag": "StartScreenBleedEffect",
+      "template": "StartScreenBleedEffect CompleteAction=\"\"",
+      "attributes": {
+        "CompleteAction": "actions",
+        "TotalDurationSeconds": "number",
+        "Delay": "number",
+        "DelayHost": "computer",
+        "AlertTitle": "text"
+      },
+      "description": "计时结束时加载动作"
+    },
+    {
+      "tag": "CancelScreenBleedEffect",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "AppendToFile",
+      "template": "AppendToFile TargetComp=\"\" TargetFolderpath=\"\" TargetFilename=\"\"",
+      "attributes": {
+        "TargetComp": "computer",
+        "TargetFolderpath": "text",
+        "TargetFilename": "text",
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "KillExe",
+      "template": "KillExe ExeName=\"\"",
+      "attributes": {
+        "ExeName": "text",
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "ChangeAlertIcon",
+      "template": "ChangeAlertIcon Type=\"mail\" Target=\"\"",
+      "attributes": {
+        "Type": "enum:mail|irc|board",
+        "Target": "computer",
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "HideNode",
+      "template": "HideNode TargetComp=\"\"",
+      "attributes": {
+        "TargetComp": "computer",
+        "Delay": "number",
+        "DelayHost": "computer"
+      },
+      "description": "从网络地图隐藏目标计算机"
+    },
+    {
+      "tag": "GivePlayerUserAccount",
+      "template": "GivePlayerUserAccount TargetComp=\"\" Username=\"\"",
+      "attributes": {
+        "TargetComp": "computer",
+        "Username": "text",
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "ChangeIP",
+      "template": "ChangeIP TargetComp=\"\"",
+      "attributes": {
+        "TargetComp": "computer",
+        "Delay": "number",
+        "DelayHost": "computer",
+        "NewIP": "text"
+      }
+    },
+    {
+      "tag": "ChangeNetmapSortMethod",
+      "template": "ChangeNetmapSortMethod Method=\"\"",
+      "attributes": {
+        "Method": "text",
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "HideAllNodes",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "SetLock",
+      "template": "SetLock Module=\"\" IsLocked=\"true\"",
+      "attributes": {
+        "Module": "text",
+        "IsLocked": "bool",
+        "Delay": "number",
+        "DelayHost": "computer",
+        "IsHidden": "bool"
+      }
+    },
+    {
+      "tag": "LaunchHackScript",
+      "template": "LaunchHackScript Filepath=\"\" SourceComp=\"\" TargetComp=\"\"",
+      "attributes": {
+        "Filepath": "script",
+        "SourceComp": "computer",
+        "TargetComp": "computer",
+        "Delay": "number",
+        "DelayHost": "computer",
+        "RequireLogsOnSource": "bool",
+        "RequireSourceIntact": "bool"
+      },
+      "description": "运行 HackScript"
+    },
+    {
+      "tag": "AddConditionalActions",
+      "template": "AddConditionalActions Filepath=\"\"",
+      "attributes": {
+        "Filepath": "actions",
+        "Delay": "number",
+        "DelayHost": "computer"
+      },
+      "description": "加载条件动作文件"
+    },
+    {
+      "tag": "LoadMission",
+      "template": "LoadMission MissionName=\"\"",
+      "attributes": {
+        "MissionName": "mission"
+      },
+      "description": "加载任务"
+    },
+    {
+      "tag": "RunFunction",
+      "template": "RunFunction FunctionName=\"\"",
+      "attributes": {
+        "FunctionName": "function",
+        "FunctionValue": "number",
+        "Delay": "number",
+        "DelayHost": "computer"
+      },
+      "description": "调用游戏函数"
+    },
+    {
+      "tag": "SaveGame",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "ShowNode",
+      "template": "ShowNode Target=\"\"",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer",
+        "Target": "computer"
+      },
+      "description": "在网络地图中显示目标计算机"
+    }
+  ]
+}

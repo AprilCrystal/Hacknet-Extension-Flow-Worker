@@ -1,4 +1,6 @@
 #include "FileTabs.h"
+#include "ProjectGuard.h"
+#include "XmlAssist.h"
 #include "canvas/MapView.h"
 #include <QDir>
 #include <QApplication>
@@ -54,6 +56,7 @@ FileTabs::FileTabs(QWidget *map, const QIcon &icon, QWidget *parent) : QWidget(p
         #strip QToolButton { background: #292a2d; padding: 0 3px; border: none;
             border-left: 1px solid #1c1d20; border-bottom: 2px solid transparent; }
         #strip QToolButton:hover { background: #38393d; }
+        #strip QToolButton:focus { border-bottom: 2px solid #e5ad63; }
         #strip QToolButton:checked { background: #1e1f22; border-bottom: 2px solid #d4a260; }
         QPlainTextEdit { background: #191a1c; color: #dedede; border: none;
             selection-background-color: #465670; font: 14px "Consolas"; padding: 8px; }
@@ -71,6 +74,7 @@ FileTabs::FileTabs(QWidget *map, const QIcon &icon, QWidget *parent) : QWidget(p
     m_row->setContentsMargins(0, 0, 0, 0);
     m_row->setSpacing(0);
     layout->addWidget(strip);
+    guard = new ProjectGuard(this);
     m_stack = new QStackedWidget;
     m_stack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     auto *splitter = new QSplitter(Qt::Horizontal);
@@ -78,6 +82,7 @@ FileTabs::FileTabs(QWidget *map, const QIcon &icon, QWidget *parent) : QWidget(p
     m_split->hide();
     splitter->addWidget(m_split);
     splitter->addWidget(m_stack);
+    splitter->setHandleWidth(4);
     splitter->setChildrenCollapsible(false);
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 1);
@@ -97,6 +102,7 @@ FileTabs::FileTabs(QWidget *map, const QIcon &icon, QWidget *parent) : QWidget(p
     m_more = new QToolButton;
     m_more->setObjectName("allFiles");
     m_more->setArrowType(Qt::DownArrow);
+    m_more->setAccessibleName(tr("全部文件"));
     m_more->setToolTip(tr("全部文件"));
     m_more->setFixedSize(30, 32);
     m_more->setPopupMode(QToolButton::InstantPopup);
@@ -159,39 +165,7 @@ void FileTabs::openFile(const QString &path, bool preview)
         const bool xml = info.suffix().compare("xml", Qt::CaseInsensitive) == 0 || mime == "image/svg+xml";
         if (text->load(file.readAll(), xml, !info.isWritable()) && file.error() == QFile::NoError) {
             page = text;
-            connect(text, &ScintillaEditor::dirtyChanged, this, &FileTabs::arrange);
-            if (xml || info.suffix().compare("txt", Qt::CaseInsensitive) == 0)
-                connect(text, &ScintillaEditor::dirtyChanged, this, [this, text] {
-                    text->setProperty("indexed", false);
-                    emit sourcesChanged();
-                });
-            connect(text, &ScintillaEditor::diagnosticsChanged, this, &FileTabs::refreshErrors);
-            connect(text, &ScintillaEditor::actionStarted, this, [this, text] {
-                if (m_preview == text)
-                    m_preview = nullptr;
-                if (!m_editing) {
-                    m_redo.clear();
-                    m_undo.append(Group{text});
-                }
-            });
-            connect(text, &ScintillaEditBase::updateUi, this, [this, text](Scintilla::Update flags) {
-                if (int(flags) & SC_UPDATE_SELECTION)
-                    followCursor(text);
-            });
-            text->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(text, &QWidget::customContextMenuRequested, this, [this, text](QPoint pos) {
-                QMenu menu(this);
-                menu.addAction(tr("撤销"), this, &FileTabs::undo)->setEnabled(!m_undo.isEmpty());
-                menu.addAction(tr("重做"), this, &FileTabs::redo)->setEnabled(!m_redo.isEmpty());
-                menu.addSeparator();
-                const bool writable = !text->send(SCI_GETREADONLY);
-                const bool selected = !text->send(SCI_GETSELECTIONEMPTY);
-                menu.addAction(tr("剪切"), text, [text] { text->send(SCI_CUT); })->setEnabled(writable && selected);
-                menu.addAction(tr("复制"), text, [text] { text->send(SCI_COPY); })->setEnabled(selected);
-                menu.addAction(tr("粘贴"), text, [text] { text->send(SCI_PASTE); })->setEnabled(text->send(SCI_CANPASTE));
-                menu.addAction(tr("全选"), text, [text] { text->send(SCI_SELECTALL); });
-                menu.exec(text->viewport()->mapToGlobal(pos));
-            });
+            attachEditor(text,xml,info.suffix());
         } else {
             delete text;
         }
@@ -200,13 +174,62 @@ void FileTabs::openFile(const QString &path, bool preview)
     if (!page)
         page = makePreview(key, sample, mime);
     if (preview) {
-        if (m_preview && !modified(m_preview))
+        if (m_preview && !modified(m_preview) && !m_preview->property("externalChange").toBool())
             closePage(m_preview);
         m_preview = page;
     }
     addTab(page, key, media ? "▶" : mime.startsWith("image/") ? "▧" : editor(page) ? "≡" : "#");
     if (editor(page) && (key.endsWith(".xml", Qt::CaseInsensitive) || key.endsWith(".txt", Qt::CaseInsensitive)))
         emit sourcesChanged();
+}
+
+void FileTabs::openRecovered(const QString &path, const QByteArray &base)
+{
+    auto *text = new ScintillaEditor;
+    auto suffix = QFileInfo(path).suffix();
+    const bool xml = suffix.compare("xml",Qt::CaseInsensitive) == 0;
+    if (!text->load(base,xml,false)) { delete text; return; }
+    attachEditor(text,xml,suffix);
+    addTab(text,path,"≡");
+}
+
+void FileTabs::attachEditor(ScintillaEditor *text, bool xml, QString suffix)
+{
+    connect(text, &ScintillaEditor::dirtyChanged, this, &FileTabs::arrange);
+    if (xml || suffix.compare("txt", Qt::CaseInsensitive) == 0)
+        connect(text, &ScintillaEditor::dirtyChanged, this, [this, text] {
+            text->setProperty("indexed", false);
+            emit sourcesChanged();
+        });
+    connect(text, &ScintillaEditor::diagnosticsChanged, this, &FileTabs::refreshErrors);
+    connect(text, &ScintillaEditor::actionStarted, this, [this, text] {
+        if (m_preview == text)
+            m_preview = nullptr;
+        if (!m_editing) {
+            m_redo.clear();
+            m_undo.append(Group{text});
+        }
+    });
+    connect(text, &ScintillaEditBase::updateUi, this, [this, text](Scintilla::Update flags) {
+        if (int(flags) & SC_UPDATE_SELECTION)
+            followCursor(text);
+    });
+    auto *assist = xml ? new XmlAssist(text,this) : nullptr;
+    text->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(text, &QWidget::customContextMenuRequested, this, [this, text, assist](QPoint pos) {
+        QMenu menu(this);
+        if (assist) assist->menu(menu,pos);
+        menu.addAction(tr("撤销"), this, &FileTabs::undo)->setEnabled(!m_undo.isEmpty());
+        menu.addAction(tr("重做"), this, &FileTabs::redo)->setEnabled(!m_redo.isEmpty());
+        menu.addSeparator();
+        const bool writable = !text->send(SCI_GETREADONLY);
+        const bool selected = !text->send(SCI_GETSELECTIONEMPTY);
+        menu.addAction(tr("剪切"), text, [text] { text->send(SCI_CUT); })->setEnabled(writable && selected);
+        menu.addAction(tr("复制"), text, [text] { text->send(SCI_COPY); })->setEnabled(selected);
+        menu.addAction(tr("粘贴"), text, [text] { text->send(SCI_PASTE); })->setEnabled(text->send(SCI_CANPASTE));
+        menu.addAction(tr("全选"), text, [text] { text->send(SCI_SELECTALL); });
+        menu.exec(text->viewport()->mapToGlobal(pos));
+    });
 }
 
 void FileTabs::addTab(QWidget *page, const QString &key, const QString &glyph)
@@ -237,6 +260,7 @@ void FileTabs::addTab(QWidget *page, const QString &key, const QString &glyph)
     page->setProperty("glyph", glyph);
     m_row->insertWidget(2, tab);
     m_files.append(page);
+    if (auto *text = editor(page)) guard->opened(text);
     m_stack->addWidget(page);
     activate(page);
 }
@@ -259,15 +283,16 @@ void FileTabs::connectMap(MapView *map)
             locate(ref);
     });
     connect(map, &MapView::layoutMenu, this, &FileTabs::layoutMenu);
-    connect(map, &MapView::axisMoved, this, [this](QString id, QPointF delta) {
+    connect(map, &MapView::axesMoved, this, [this](QStringList ids, QPointF delta) {
         auto next = m_workspace;
         auto axes = next["axes"].toObject();
-        if (!axes.contains(id))
-            return;
-        auto axis = axes[id].toObject();
-        axis["x"] = axis["x"].toDouble() + delta.x();
-        axis["y"] = axis["y"].toDouble() + delta.y();
-        axes[id] = axis;
+        for (const auto &id : ids) {
+            if (!axes.contains(id)) return;
+            auto axis = axes[id].toObject();
+            axis["x"] = axis["x"].toDouble() + delta.x();
+            axis["y"] = axis["y"].toDouble() + delta.y();
+            axes[id] = axis;
+        }
         next["axes"] = axes;
         if (!saveWorkspace(next))
             emit layoutChanged();
@@ -367,7 +392,10 @@ void FileTabs::setProjectRoot(const QString &root, bool pf)
         if (qobject_cast<MapView *>(page))
             closePage(page);
     showMap();
+    guard->checkpoint();
     m_root = root;
+    identities.open(root);
+    guard->reset();
     readWorkspace();
     setGameIndex({});
     emit rootChanged(root);
@@ -393,6 +421,16 @@ void FileTabs::setGameIndex(const GameIndex &index)
         followCursor(text);
 }
 
+QSet<QString> FileTabs::dirtyPaths() const
+{
+    QSet<QString> paths;
+    for (auto *page : m_files) {
+        auto rel = QDir(m_root).relativeFilePath(pathOf(page));
+        if (modified(page) && !rel.startsWith("../") && !QDir::isAbsolutePath(rel)) paths.insert(rel);
+    }
+    return paths;
+}
+
 QMap<QString, QByteArray> FileTabs::buffers() const
 {
     QMap<QString, QByteArray> result;
@@ -408,7 +446,7 @@ QMap<QString, QByteArray> FileTabs::buffers() const
 
 ScintillaEditor *FileTabs::findEditor(const QString &path) const
 {
-    const auto absolute = QFileInfo(QDir(m_root).filePath(path)).canonicalFilePath();
+    const auto absolute = QFileInfo(QDir(m_root).filePath(path)).absoluteFilePath();
     for (auto *page : m_files)
         if (pathOf(page).compare(absolute, Qt::CaseInsensitive) == 0)
             return editor(page);
@@ -539,8 +577,31 @@ QString FileTabs::applyChange(const Change &change)
             m_linked.insert(text);
     m_redo.clear();
     m_undo.append(group);
+    identities.prepare(change,m_index);
     arrange();
     return {};
+}
+
+void FileTabs::reviewChanges() { guard->review(); }
+void FileTabs::clearDrafts() { guard->clearDrafts(); }
+
+void FileTabs::publishSaved()
+{
+    if (!m_index.disk || !dirtyPaths().isEmpty()) return;
+    auto snapshot = m_index;
+    const auto texts = buffers();
+    for (auto [path,bytes] : texts.asKeyValueRange()) {
+        const auto actual = snapshot.disk->names.value(path);
+        const auto it = snapshot.files.constFind(actual);
+        if (it == snapshot.files.cend() || it->source.toUtf8() == bytes) continue;
+        const auto source = QString::fromUtf8(bytes);
+        snapshot.files[actual] = it->kind == ResourceKind::HackScript ?
+            Content::script("HackScripts/" + actual,source) :
+            VanillaAdapter::parse(actual,source,m_pf ? &snapshot.disk->mods : nullptr);
+    }
+    identities.reconcile(snapshot);
+    const auto error = identities.publish({});
+    if (!error.isEmpty()) QMessageBox::warning(this,tr("对象标识未保存"),error);
 }
 
 bool FileTabs::saveAll()
@@ -549,9 +610,13 @@ bool FileTabs::saveAll()
     for (auto *page : m_files)
         if (modified(page))
             dirty.append(editor(page));
+    for (auto *text : dirty)
+        if (!guard->preflight(text)) return false;
     if (!ScintillaEditor::saveGroup(dirty))
         return false;
+    for (auto *text : dirty) guard->saved(text);
     m_linked.clear();
+    publishSaved();
     emit diskChanged();
     return true;
 }
@@ -678,10 +743,11 @@ void FileTabs::arrange()
     m_mapButton->setChecked(m_stack->currentIndex() == 0);
     const int space = width() - m_mapButton->width();
     const int count = int(m_files.size());
-    const bool overflow = count > kMaxVisible || count * 38 > space;
+    const int reserve = active != m_stack->widget(0) && count > 1 && space >= 184 ? 90 : 0;
+    const bool overflow = count > kMaxVisible || count * 38 + reserve > space;
     m_more->setVisible(overflow);
     const int available = space - (overflow ? m_more->width() : 0);
-    const int limit = qBound(1, available / 38, kMaxVisible);
+    const int limit = qBound(1, (available-reserve) / 38, kMaxVisible);
     const int visible = qMax(1, qMin(limit, count));
     const int normal = qBound(32, available / visible, 178);
     const bool compact = normal < 78 && active != m_stack->widget(0);
@@ -704,11 +770,12 @@ void FileTabs::arrange()
         tab->setChecked(page == active);
         const auto name = (qobject_cast<MapView *>(page) ? tr("轴 · ") : QString()) +
                           QFileInfo(pathOf(page)).fileName();
-        const auto glyph = modified(page) ? QString("●") : page->property("pinned").toBool()
+        const auto glyph = page->property("externalChange").toBool() ? QString("⚠") : modified(page) ? QString("●") : page->property("pinned").toBool()
             ? QString("◆") : page == m_preview ? QString("◇") : page->property("glyph").toString();
         auto label = tab->fontMetrics().elidedText(name, Qt::ElideMiddle, size - 48);
         tab->setText(size < 78 ? glyph : glyph + "  " + label.replace("&", "&&") + "   ");
         auto *close = tab->findChild<QToolButton *>("closeTab");
+        close->setAccessibleName(tr("关闭 %1").arg(name));
         close->setVisible(size >= 78);
         close->move(size - 23, 5);
         tab->setAccessibleName(name);
@@ -747,17 +814,24 @@ bool FileTabs::saveCurrent()
     auto *page = m_stack->currentWidget();
     if (activeMap() || m_linked.contains(editor(page)))
         return saveAll();
+    if (editor(page) && !guard->preflight(editor(page))) return false;
     if (!editor(page) || !modified(page))
         return true;
     if (!editor(page)->save(pathOf(page)))
         return false;
-    if ((pathOf(page).endsWith(".xml", Qt::CaseInsensitive) || pathOf(page).endsWith(".txt", Qt::CaseInsensitive)))
-        emit diskChanged();
+    guard->saved(editor(page));
+    publishSaved();
+    emit diskChanged();
     return true;
 }
 
 bool FileTabs::confirm(QWidget *page)
 {
+    if (page->property("missing").toBool() && !modified(page)) {
+        activate(page);
+        return QMessageBox::question(this,tr("文件已移除"),tr("关闭会放弃内存中保留的 %1。继续关闭？").arg(QFileInfo(pathOf(page)).fileName()),
+            QMessageBox::Discard | QMessageBox::Cancel,QMessageBox::Cancel) == QMessageBox::Discard;
+    }
     if (!modified(page))
         return true;
     activate(page);
@@ -822,7 +896,7 @@ void FileTabs::populateMenu(QMenu &menu, QWidget *page)
             others.append(item);
         if (before)
             right.append(item);
-        if (!modified(item))
+        if (!modified(item) && !item->property("externalChange").toBool())
             saved.append(item);
     }
     auto add = [&](QString label, QString keys, bool enabled, auto callback) {
@@ -830,6 +904,8 @@ void FileTabs::populateMenu(QMenu &menu, QWidget *page)
         action->setShortcut(QKeySequence(keys));
         action->setEnabled(enabled);
     };
+    if (page && page->property("externalChange").toBool())
+        add(tr("比较并处理外部更改…"), {}, true, [this,page] { guard->resolve(editor(page)); });
     add(tr("关闭"), "Ctrl+F4", page != nullptr, [this, page] { closePage(page); });
     add(tr("关闭其他"), {}, page && !others.isEmpty(), [this, others] { closeGroup(others); });
     add(tr("关闭右侧标签页"), {}, page && !right.isEmpty(), [this, right] { closeGroup(right); });
@@ -876,6 +952,22 @@ void FileTabs::populateMenu(QMenu &menu, QWidget *page)
 }
 
 
+void FileTabs::resetHistory(ScintillaEditor *text)
+{
+    for (auto *history : {&m_undo, &m_redo}) {
+        for (int i = history->size() - 1; i >= 0; --i) {
+            if (!history->at(i).contains(text))
+                continue;
+            if (history->at(i).size() > 1) {
+                history->remove(0, i + 1);
+                break;
+            }
+            history->removeAt(i);
+        }
+    }
+    m_linked.remove(text);
+}
+
 void FileTabs::closePage(QWidget *page, bool confirmed)
 {
     if (!m_files.contains(page) || (!confirmed && !confirm(page)))
@@ -884,18 +976,8 @@ void FileTabs::closePage(QWidget *page, bool confirmed)
     if (m_preview == page)
         m_preview = nullptr;
     if (auto *text = editor(page)) {
-        for (auto *history : {&m_undo, &m_redo}) {
-            for (int i = history->size() - 1; i >= 0; --i) {
-                if (!history->at(i).contains(text))
-                    continue;
-                if (history->at(i).size() > 1) {
-                    history->remove(0, i + 1);
-                    break;
-                }
-                history->removeAt(i);
-            }
-        }
-        m_linked.remove(text);
+        guard->closed(text);
+        resetHistory(text);
         disconnect(text, nullptr, this, nullptr);
         refreshErrors();
         emit sourcesChanged();

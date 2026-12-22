@@ -1,0 +1,18 @@
+{
+  "table": "mission.email",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "sender"
+    },
+    {
+      "tag": "subject"
+    },
+    {
+      "tag": "body"
+    },
+    {
+      "tag": "attachments"
+    }
+  ]
+}

@@ -1,0 +1,163 @@
+{
+  "table": "actions",
+  "version": "PF",
+  "entries": [
+    {
+      "tag": "AddAsset",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      }
+    },
+    {
+      "tag": "AddMissionToHubServer",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      },
+      "required": [
+        "TargetComp"
+      ]
+    },
+    {
+      "tag": "RemoveMissionFromHubServer",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      },
+      "required": [
+        "TargetComp"
+      ]
+    },
+    {
+      "tag": "AddThreadToMissionBoard",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      },
+      "required": [
+        "TargetComp"
+      ]
+    },
+    {
+      "tag": "AddIRCMessage",
+      "required": [
+        "TargetComp"
+      ]
+    },
+    {
+      "tag": "CopyAsset",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      },
+      "required": [
+        "SourceComp",
+        "SourceFilePath",
+        "SourceFileName",
+        "DestComp",
+        "DestFilePath"
+      ]
+    },
+    {
+      "tag": "CrashComputer",
+      "required": [
+        "TargetComp"
+      ]
+    },
+    {
+      "tag": "DeleteFile",
+      "required": [
+        "TargetComp",
+        "FilePath",
+        "FileName"
+      ]
+    },
+    {
+      "tag": "SwitchToTheme",
+      "required": [
+        "ThemePathOrName"
+      ]
+    },
+    {
+      "tag": "AppendToFile",
+      "required": [
+        "TargetComp",
+        "TargetFolderpath",
+        "TargetFilename"
+      ]
+    },
+    {
+      "tag": "KillExe",
+      "required": [
+        "ExeName"
+      ]
+    },
+    {
+      "tag": "ChangeAlertIcon",
+      "required": [
+        "Type",
+        "Target"
+      ]
+    },
+    {
+      "tag": "HideNode",
+      "required": [
+        "TargetComp"
+      ]
+    },
+    {
+      "tag": "GivePlayerUserAccount",
+      "required": [
+        "TargetComp",
+        "Username"
+      ]
+    },
+    {
+      "tag": "ChangeIP",
+      "required": [
+        "TargetComp"
+      ]
+    },
+    {
+      "tag": "ChangeNetmapSortMethod",
+      "required": [
+        "Method"
+      ]
+    },
+    {
+      "tag": "SetLock",
+      "required": [
+        "Module"
+      ]
+    },
+    {
+      "tag": "LaunchHackScript",
+      "required": [
+        "Filepath"
+      ]
+    },
+    {
+      "tag": "LoadMission",
+      "attributes": {
+        "Delay": "number",
+        "DelayHost": "computer"
+      },
+      "required": [
+        "MissionName"
+      ]
+    },
+    {
+      "tag": "RunFunction",
+      "required": [
+        "FunctionName"
+      ]
+    },
+    {
+      "tag": "ShowNode",
+      "attributes": {
+        "TargetComp": "computer"
+      }
+    }
+  ]
+}

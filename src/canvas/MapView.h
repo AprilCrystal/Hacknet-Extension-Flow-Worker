@@ -13,7 +13,7 @@ class MapView final : public QGraphicsView
     Q_OBJECT
 signals:
     void layoutMenu(QMenu *menu, QString section, int index, QStringList selected);
-    void axisMoved(QString section, QPointF delta);
+    void axesMoved(QStringList sections, QPointF delta);
     void elementPicked(ElementRef ref);
     void editSource(ElementRef ref);
     void nodeMenu(QMenu *menu, ElementRef ref);
@@ -40,6 +40,7 @@ public:
     MapView()
     {
         setScene(new QGraphicsScene(this));
+        connect(scene(), &QGraphicsScene::selectionChanged, viewport(), qOverload<>(&QWidget::update));
         setSceneRect(-50000, -50000, 100000, 100000);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -50,8 +51,12 @@ public:
 
     void zoom(int level)
     {
-        m_level = qBound(25, level, 300);
+        const QPointF origin = mapToScene(QPoint(0,0));
+        const bool atStart = !viewport()->underMouse() && !m_positions.isEmpty() &&
+            qAbs(origin.x()+82)<4 && qAbs(origin.y()+22)<4;
+        m_level = qBound(5, level, 300);
         setTransform(QTransform::fromScale(m_level / 100., m_level / 100.));
+        if (atStart) alignStart();
         emit zoomChanged(m_level);
     }
 
@@ -76,11 +81,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override
     {
         if (!m_drag.isEmpty()) {
-            auto at = mapToScene(event->pos());
-            auto delta = at - m_dragLast;
-            for (auto *item : m_parts.value(m_drag))
-                item->moveBy(delta.x(), delta.y());
-            m_dragLast = at;
+            moveAxes(event->pos());
             return;
         }
         if (event->buttons().testFlag(Qt::RightButton)) {
@@ -103,11 +104,12 @@ protected:
             return;
         }
         if (event->button() == Qt::LeftButton && !m_drag.isEmpty()) {
-            QString id = m_drag;
+            moveAxes(event->pos());
+            const auto ids = m_drag;
             m_drag.clear();
             viewport()->unsetCursor();
             if (m_dragLast != m_dragStart)
-                emit axisMoved(id, m_dragLast - m_dragStart);
+                emit axesMoved(ids, m_dragLast - m_dragStart);
             return;
         }
         QGraphicsView::mouseReleaseEvent(event);
@@ -115,19 +117,25 @@ protected:
 
     void wheelEvent(QWheelEvent *event) override
     {
+        const auto pos = event->position().toPoint();
+        const auto anchor = mapToScene(pos);
+        const int delta = event->angleDelta().y() ? event->angleDelta().y() : event->pixelDelta().y();
         if (event->modifiers().testFlag(Qt::ControlModifier)) {
-            if (int delta = event->angleDelta().y())
+            if (delta) {
                 zoom(m_level + (delta > 0 ? 10 : -10));
+                const auto offset = mapFromScene(anchor) - pos;
+                horizontalScrollBar()->setValue(horizontalScrollBar()->value() + offset.x());
+                verticalScrollBar()->setValue(verticalScrollBar()->value() + offset.y());
+            }
             event->accept();
-            return;
-        }
-        if (event->modifiers().testFlag(Qt::AltModifier)) {
+        } else if (event->modifiers().testFlag(Qt::AltModifier)) {
             auto *bar = horizontalScrollBar();
-            bar->setValue(bar->value() - event->angleDelta().y());
+            bar->setValue(bar->value() - (delta ? delta : event->angleDelta().x()));
             event->accept();
-            return;
+        } else {
+            QGraphicsView::wheelEvent(event);
         }
-        QGraphicsView::wheelEvent(event);
+        if (!m_drag.isEmpty()) moveAxes(pos);
     }
 
     void drawBackground(QPainter *p, const QRectF &area) override
@@ -157,6 +165,7 @@ protected:
         }
         p->save();
         p->resetTransform();
+        if (property("startPage").toBool() && !property("hasProject").toBool()) { p->restore(); return; }
         p->translate(viewport()->rect().center());
         p->setPen(QColor("#b9b9b8"));
         p->drawText(QRect(-150, -38, 300, 28), Qt::AlignCenter,
@@ -168,7 +177,11 @@ protected:
 
 private:
     QMap<QString, QList<QGraphicsItem *>> m_parts;
-    QString m_drag;
+    QStringList m_drag;
+    bool m_picking = false;
+    void moveAxes(QPoint pos);
+    void fitSelection();
+    void keyPressEvent(QKeyEvent *event) override;
     QPointF m_dragLast, m_dragStart;
     void arrangeSections();
     bool m_panned = false;

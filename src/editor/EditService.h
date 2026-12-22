@@ -14,6 +14,9 @@ struct Change
 {
     QMap<QString, QString> replacements;
     QString error;
+    QString insertPath;
+    int insertStart = 0, insertEnd = 0;
+    QList<ElementRef> moving;
 };
 
 class EditService

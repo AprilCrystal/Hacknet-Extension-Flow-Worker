@@ -21,6 +21,7 @@ struct FlowNode
     QString key;
     int group = -1;
     bool mod = false;
+    QString viewId, legacyKey;
 };
 
 struct FlowEdge

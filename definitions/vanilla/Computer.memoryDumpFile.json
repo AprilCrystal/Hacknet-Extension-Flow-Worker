@@ -1,0 +1,18 @@
+{
+  "table": "Computer.memoryDumpFile",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Images"
+    },
+    {
+      "tag": "Data"
+    },
+    {
+      "tag": "Commands"
+    },
+    {
+      "tag": "FileFragments"
+    }
+  ]
+}

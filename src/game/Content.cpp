@@ -28,45 +28,13 @@ QString templateText(const QString &type, const QString &id)
 QStringList entries(const QString &table, bool pf)
 {
     static const QMap<QString,QStringList> options{
-        {"actions", {"AddAsset TargetComp=\"\" TargetFolderpath=\"home\" FileName=\"\" FileContents=\"\"",
-            "AddMissionToHubServer MissionFilepath=\"\" TargetComp=\"\"", "RemoveMissionFromHubServer MissionFilepath=\"\" TargetComp=\"\"",
-            "AddThreadToMissionBoard ThreadFilepath=\"\" TargetComp=\"\"", "AddIRCMessage TargetComp=\"\" Author=\"\"",
-            "CopyAsset SourceComp=\"\" SourceFilePath=\"\" SourceFileName=\"\" DestComp=\"\" DestFilePath=\"\"",
-            "CrashComputer TargetComp=\"\"", "DeleteFile TargetComp=\"\" FilePath=\"\" FileName=\"\"",
-            "SwitchToTheme ThemePathOrName=\"\"", "StartScreenBleedEffect CompleteAction=\"\"", "CancelScreenBleedEffect",
-            "AppendToFile TargetComp=\"\" TargetFolderpath=\"\" TargetFilename=\"\"", "KillExe ExeName=\"\"",
-            "ChangeAlertIcon Type=\"mail\" Target=\"\"", "HideNode TargetComp=\"\"", "GivePlayerUserAccount TargetComp=\"\" Username=\"\"",
-            "ChangeIP TargetComp=\"\"", "ChangeNetmapSortMethod Method=\"\"", "HideAllNodes", "SetLock Module=\"\" IsLocked=\"true\""}},
-        {"Computer", {"file path=\"home\" name=\"Data\"", "encryptedFile path=\"home\" name=\"Data\"",
-            "link target=\"\"", "dlink target=\"\"", "positionNear target=\"\"", "ports", "portRemap",
-            "portsForCrack val=\"1\"", "admin type=\"basic\"", "adminPass pass=\"\"", "proxy time=\"1\"",
-            "firewall level=\"1\"", "trace time=\"60\"", "account username=\"\" password=\"\"",
-            "missionHubServer missionFolderPath=\"Missions\"", "missionListingServer",
-            "variableMissionListingServer articleFolderPath=\"\"", "mailServer", "addEmailDaemon",
-            "messageBoard", "addWebServer url=\"\"", "addOnlineWebServer url=\"\"", "uploadServerDaemon",
-            "DHSDaemon groupName=\"DHS\"", "IRCDaemon name=\"IRC\"", "DatabaseDaemon", "WhitelistAuthenticatorDaemon",
-            "MarkovTextDaemon SourceFilesContentFolder=\"\"", "LogoCustomConnectDisplayDaemon", "LogoDaemon LogoImagePath=\"\"",
-            "CreditsDaemon", "DLCCredits", "CustomConnectDisplayDaemon", "FastActionHost", "SongChangerDaemon",
-            "MedicalDatabase", "HeartMonitor", "PointClicker", "AircraftDaemon", "PorthackHeart", "Memory", "memoryDumpFile",
-            "customthemefile themePath=\"\"", "eosDevice", "deathRowDatabase", "academicDatabase", "ispSystem", "tracker"}},
-        {"Computer.IRCDaemon", {"user name=\"\"", "post user=\"\""}},
-        {"Computer.DHSDaemon", {"agent name=\"\" pass=\"\"","user name=\"\""}},
-        {"Computer.messageBoard", {"thread"}},
-        {"Computer.mailServer", {"email recipient=\"\" sender=\"\" subject=\"\""}},
-        {"Computer.eosDevice", {"file path=\"home\" name=\"Data\"","mail","note"}},
-        {"Computer.Memory", {"Images","Data","Commands","FileFragments"}},
-        {"Computer.memoryDumpFile", {"Images","Data","Commands","FileFragments"}},
-        {"Computer.PFPorts", {"ssh", "ftp", "http"}},
-        {"CustomFaction", {"Action ValueRequired=\"1\"", "Action ValueRequired=\"1\" Flags=\"\""}},
         {"HackScript", {"config [TARGET_COMP] [SOURCE_COMP] 0.2", "delay 1", "writel", "write", "write_silent",
             "writel_silent", "connect", "disconnect", "openPort", "delete", "reboot", "forkbomb", "systakeover",
             "clearTerminal","hideNetMap","hideRam","hideDisplay","hideTerminal","showNetMap","showRam","showTerminal",
             "showDisplay","stopMusic","startMusic","trackseq","instanttrace","flash","openCDTray","closeCDTray",
             "setAdminPass","makeFile"}}
     };
-    auto result = options.value(table);
-    if (pf && table == "Computer") result << "PFPorts";
-    return result;
+    return options.value(table);
 }
 
 GameResource script(const QString &path, const QString &source)
@@ -174,6 +142,9 @@ void resolve(GameIndex &index)
             for (auto [key,value] : e.attributes.asKeyValueRange()) {
                 if (key == "DelayHost" || key == "SourceComp" || key == "TargetComp" || key == "DestComp" ||
                     key == "comp" || key == "target" || key == "Target") {
+                    if (key == "target" && e.role == Role::Goal &&
+                        index.disk->definitions.get("goals","goal",e.attributes.value("type")).attributes.value(key) == "text")
+                        continue;
                     auto id = value.toCaseFolded();
                     link(key, index.computers.value(id));
                     if ((e.tag == "link" || e.tag == "dlink") && key == "target" && !e.links.contains(key))

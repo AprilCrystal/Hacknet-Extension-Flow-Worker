@@ -113,6 +113,7 @@ CallsPanel::CallsPanel(FileTabs *tabs, QTabWidget *inspector, QTabWidget *output
         menu.exec(m_grid->viewport()->mapToGlobal(pos));
     });
     connect(m_tabs, &FileTabs::rootChanged, this, [this] {
+        m_selectedUuid.clear();
         m_start = m_selected = {};
         m_cut.clear();
         m_copies.clear();
@@ -140,6 +141,7 @@ void CallsPanel::refresh()
                 expanded.insert(it.key() + "#" + QString::number(refOf(item).id));
     m_refreshing = true;
     setUpdatesEnabled(false);
+    if (!m_selectedUuid.isEmpty()) m_selected = {};
     m_items.clear();
     clear();
     for (const auto &[path, doc] : m_tabs->index().files.asKeyValueRange()) {
@@ -147,6 +149,7 @@ void CallsPanel::refresh()
             continue;
         auto &items = m_items[path];
         for (const auto &e : doc.elements) {
+            if (!e.uuid.isEmpty() && e.uuid == m_selectedUuid) m_selected = {path,e.ordinal};
             auto *parent = e.parent < 0 ? invisibleRootItem() : items.at(e.parent);
             QString summary = e.text.left(160).simplified();
             for (const auto &[k, v] : e.attributes.asKeyValueRange())
@@ -203,6 +206,7 @@ void CallsPanel::fillProperties()
     m_grid->setRowCount(0);
     EditService service(m_tabs->index());
     const auto *e = service.element(m_selected);
+    if (e) m_selectedUuid = e->uuid;
     auto add = [&](QString name, QString value, QString key, bool editable) {
         int row = m_grid->rowCount();
         m_grid->insertRow(row);
@@ -228,8 +232,8 @@ void CallsPanel::fillProperties()
         if (e->role == Role::Script) {
             add(tr("指令"), doc->source.mid(e->openEnd, e->closeBegin-e->openEnd), {}, true);
             add(tr("步长（秒）"), QString::number(e->delay), {}, false);
-        } else if (leaf && service.tableType(m_selected).isEmpty())
-            add(tr("内容"), e->text, {}, true);
+        } else if (leaf && (service.tableType(m_selected).isEmpty() || e->tag == "PFPorts" || !e->contentField.isEmpty()))
+            add(e->contentField.isEmpty() ? tr("内容") : tr("正文 · %1").arg(e->contentField), e->text, {}, true);
         for (auto [field,target] : e->links.asKeyValueRange())
             add("→ " + field, target, {}, false);
         for (auto [key, value] : e->attributes.asKeyValueRange())
@@ -346,7 +350,14 @@ void CallsPanel::menuFor(QMenu *menu, ElementRef ref)
 void CallsPanel::editAttribute()
 {
     bool ok;
-    auto key = QInputDialog::getText(this, tr("添加属性"), tr("属性名"), QLineEdit::Normal, {}, &ok);
+    EditService service(m_tabs->index());
+    const auto *e = service.element(m_selected);
+    auto disk = m_tabs->index().disk;
+    if (!e || !disk) return;
+    auto table = Definitions::scope(*service.document(m_selected.path),*e);
+    auto keys = disk->definitions.get(table,e->tag,e->attributes.value("type")).attributes.keys();
+    for (const auto &key : e->attributes.keys()) keys.removeAll(key);
+    auto key = QInputDialog::getItem(this, tr("添加属性"), tr("属性名"), keys, 0, true, &ok);
     if (!ok || key.trimmed().isEmpty())
         return;
     auto value = QInputDialog::getText(this, tr("添加属性"), tr("属性值"), QLineEdit::Normal, {}, &ok);
@@ -357,28 +368,17 @@ void CallsPanel::editAttribute()
 void CallsPanel::addRow(ElementRef parent)
 {
     const auto type = EditService(m_tabs->index()).tableType(parent);
-    QMap<QString, QStringList> choices{
-        {"actions", {"LaunchHackScript Filepath=\"\" SourceComp=\"\" TargetComp=\"\"", "AddConditionalActions Filepath=\"\"", "LoadMission MissionName=\"\"",
-                     "RunFunction FunctionName=\"\"", "SaveGame", "ShowNode TargetComp=\"\""}},
-        {"ConditionalActions", {"Instantly", "HasFlags requiredFlags=\"\"", "OnConnect target=\"\"", "OnAdminGained target=\"\"", "OnDisconnect"}},
-        {"mission", {"missionStart", "missionEnd", "nextMission", "branchMissions", "goals"}},
-        {"extension", {"StartingActions", "StartingMission", "Faction", "Name", "Description"}},
-        {"branchMissions", {"branch"}}, {"goals", {"goal type=\"\""}}, {"attachments", {"link comp=\"\""}}};
     bool ok;
     const auto &disk = m_tabs->index().disk;
-    choices[type].append(Content::entries(type,disk && disk->pathfinder));
+    if (!disk) return;
+    auto choices = disk->definitions.choices(type);
     if (type == "HackScript") {
-        const auto cmd = QInputDialog::getItem(this, tr("新建脚本指令"), tr("指令与参数"), choices[type], 0, true, &ok).trimmed();
+        const auto cmd = QInputDialog::getItem(this, tr("新建脚本指令"), tr("指令与参数"), Content::entries(type,disk->pathfinder), 0, true, &ok).trimmed();
         if (ok && !cmd.isEmpty() && !cmd.contains("$#%#$"))
             submit(EditService(m_tabs->index()).transfer({},parent,-1,true,cmd));
         return;
     }
-    if (disk && disk->pathfinder) {
-        choices["ConditionalActions"] << "DoesNotHaveFlags Flags=\"\"";
-        choices[type].append(disk->mods.choices(type));
-        choices[type].removeDuplicates();
-    }
-    auto tag = QInputDialog::getItem(this, tr("新建条目"), tr("标签和初始属性"), choices.value(type), 0,
+    auto tag = QInputDialog::getItem(this, tr("新建条目"), tr("标签和初始属性"), choices, 0,
                                      type.startsWith("Computer") || type == "CustomFaction" || type == "actions" || type == "extension" || type == "mission", &ok).trimmed();
     if (!ok || tag.isEmpty() || tag.contains('<') || tag.contains('>'))
         return;

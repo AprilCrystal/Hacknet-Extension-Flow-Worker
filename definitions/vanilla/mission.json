@@ -1,0 +1,36 @@
+{
+  "table": "mission",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "missionStart",
+      "attributes": {
+        "val": "number"
+      },
+      "value": "function",
+      "description": "执行任务函数"
+    },
+    {
+      "tag": "missionEnd",
+      "attributes": {
+        "val": "number"
+      },
+      "value": "function",
+      "description": "执行任务函数"
+    },
+    {
+      "tag": "nextMission",
+      "value": "mission",
+      "description": "下一任务的相对路径，终点可用 NONE"
+    },
+    {
+      "tag": "branchMissions"
+    },
+    {
+      "tag": "goals"
+    },
+    {
+      "tag": "email"
+    }
+  ]
+}

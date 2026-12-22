@@ -1,0 +1,56 @@
+{
+  "table": "goalTypes",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "filedeletion"
+    },
+    {
+      "tag": "clearfolder"
+    },
+    {
+      "tag": "filedownload"
+    },
+    {
+      "tag": "filechange"
+    },
+    {
+      "tag": "getadmin"
+    },
+    {
+      "tag": "getstring",
+      "attributes": { "target": "text" }
+    },
+    {
+      "tag": "delay"
+    },
+    {
+      "tag": "hasflag",
+      "attributes": { "target": "text" }
+    },
+    {
+      "tag": "fileupload"
+    },
+    {
+      "tag": "adddegree"
+    },
+    {
+      "tag": "wipedegrees"
+    },
+    {
+      "tag": "removeDeathRowRecord"
+    },
+    {
+      "tag": "modifyDeathRowRecord"
+    },
+    {
+      "tag": "sendemail"
+    },
+    {
+      "tag": "databaseentrychange"
+    },
+    {
+      "tag": "getadminpasswordstring"
+    }
+  ]
+}

@@ -27,6 +27,7 @@ private:
     QTabWidget *m_output;
     QTableWidget *m_grid;
     ElementRef m_selected, m_start;
+    QString m_selectedUuid;
     QString m_startSource, m_selectedSource, m_clipSource, m_clipType;
     QList<ElementRef> m_cut;
     QStringList m_copies;

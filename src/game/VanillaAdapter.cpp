@@ -101,8 +101,14 @@ void action(GameResource &doc, GameElement &e, bool pf)
         if (!ok || !std::isfinite(e.delay))
             doc.issues.append({e.line, tr("Delay 不是有效数字")});
     }
-    if (!e.plugin.isEmpty())
-        return;
+    static const QSet<QString> decorated{"LoadMission","AddAsset","AddMissionToHubServer",
+        "RemoveMissionFromHubServer","AddThreadToMissionBoard","CopyAsset"};
+    const bool needsHost = e.plugin.isEmpty() ? decorated.contains(e.tag) : e.delayableMod;
+    if (pf && needsHost && e.delay != 0 && !e.attributes.contains("DelayHost")) {
+        doc.issues.append({e.line,tr("PF · %1 缺少 DelayHost，游戏将忽略 Delay").arg(e.tag)});
+        e.delay = 0;
+    }
+    if (!e.plugin.isEmpty()) return;
     if (e.tag == "RunFunction")
         command(e, e.attributes.value("FunctionName"));
     else if (e.tag == "LoadMission" || e.tag == "AddMissionToHubServer" || e.tag == "RemoveMissionFromHubServer") {
@@ -134,8 +140,8 @@ void interpret(GameResource &doc, const PfCatalog *mods)
                 auto table = scopes.at(e.parent);
                 if (parent.role == Role::Condition || parent.role == Role::Trigger)
                     table = "actions";
-                if (table == "mission.goals")
-                    table = "goals";
+                if (table == "mission.goals" || table == "mission.email.attachments" || table == "mission.branchMissions")
+                    table = table.section('.',-1);
                 auto name = (table == "goals" && e.tag == "goal") || (table == "Computer" && e.tag == "admin")
                     ? e.attributes.value("type") : e.tag;
                 if (table == "Computer" && e.tag == "file" && !e.text.isEmpty()) {
@@ -145,6 +151,8 @@ void interpret(GameResource &doc, const PfCatalog *mods)
                 if (const auto *def = mods->find(table, name)) {
                     e.plugin = def->dll + " · " + def->type;
                     e.customFields = def->fields;
+                    e.contentField = def->content;
+                    e.delayableMod = def->delayable;
                 }
                 scope = scopes.at(e.parent) + "." + e.tag;
             }
@@ -164,7 +172,7 @@ void interpret(GameResource &doc, const PfCatalog *mods)
                 static const QSet<QString> hosts{"IRCDaemon","DHSDaemon","messageBoard","eosDevice","Memory","memoryDumpFile","mailServer"};
                 if (hosts.contains(e.tag))
                     e.customTable = "Computer." + e.tag;
-                if (e.tag.endsWith("Daemon") || e.tag.endsWith("Server") || e.tag == "messageBoard" || !e.plugin.isEmpty())
+                if ((mods && (e.tag == "FastActionHost" || e.tag == "PorthackHeart")) || e.tag.endsWith("Daemon") || e.tag.endsWith("Server") || e.tag == "messageBoard" || !e.plugin.isEmpty())
                     e.role = Role::Daemon;
                 if (e.tag == "CreditsDaemon" || e.tag == "DLCCredits") {
                     e.reference = e.attributes.value("ConditionalActionSetToRunOnButtonPressPath");
@@ -208,6 +216,8 @@ void interpret(GameResource &doc, const PfCatalog *mods)
                 e.expected = ResourceKind::Mission;
             } else if (e.parent == 0 && (e.tag == "missionStart" || e.tag == "missionEnd")) {
                 e.role = Role::Command;
+                if (mods && e.text.isEmpty())
+                    doc.issues.append({e.line,tr("PF · %1 缺少任务函数").arg(e.tag)});
                 command(e, e.text);
             } else if (parent.tag == "goals" && e.tag == "goal") {
                 e.role = Role::Goal;
@@ -297,17 +307,20 @@ GameResource VanillaAdapter::parse(const QString &path, const QString &source, c
     return result;
 }
 
-static std::shared_ptr<const ProjectSnapshot> readProject(const QString &root, bool pf)
+static std::shared_ptr<const ProjectSnapshot> readProject(const QString &root, bool pf, const ProjectSnapshot *previous)
 {
     auto disk = std::make_shared<ProjectSnapshot>();
     disk->pathfinder = pf;
     if (pf)
-        disk->mods = PfCatalog::scan(root);
+        disk->mods = PfCatalog::scan(root,previous ? &previous->mods : nullptr);
+    const bool reuse = previous && previous->mods.entries == disk->mods.entries;
+    disk->definitions.load(root, *disk);
     const QDir base(root);
     QDirIterator it(root, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const auto absolute = it.next();
         const auto path = base.relativeFilePath(absolute);
+        if (path.startsWith(".hefw/",Qt::CaseInsensitive)) continue;
         disk->names.insert(path.toCaseFolded(), path);
         const bool xml = path.endsWith(".xml", Qt::CaseInsensitive);
         if (!xml && !path.endsWith(".txt", Qt::CaseInsensitive))
@@ -321,6 +334,14 @@ static std::shared_ptr<const ProjectSnapshot> readProject(const QString &root, b
         QString source = decoder.decode(bytes);
         if (decoder.hasError())
             continue;
+        if (reuse) {
+            const auto old = previous->parsed.constFind(path);
+            if (old != previous->parsed.cend() && !old->malformed && old->source == source) {
+                disk->parsed.insert(path,*old);
+                ++disk->reused;
+                continue;
+            }
+        }
         auto doc = xml ? VanillaAdapter::parse(path, source, pf ? &disk->mods : nullptr) : Content::script(path, source);
         if (doc.kind != ResourceKind::Other)
             disk->parsed.insert(path, std::move(doc));
@@ -329,17 +350,21 @@ static std::shared_ptr<const ProjectSnapshot> readProject(const QString &root, b
 }
 
 GameIndex VanillaAdapter::scan(const QString &root, const QMap<QString, QByteArray> &buffers,
-                               std::shared_ptr<const ProjectSnapshot> disk, bool pf)
+                               std::shared_ptr<const ProjectSnapshot> disk, bool pf, bool refresh)
 {
     GameIndex index;
     if (root.isEmpty())
         return index;
-    index.disk = disk && disk->pathfinder == pf ? std::move(disk) : readProject(root, pf);
+    if (disk && disk->pathfinder != pf) disk.reset();
+    index.disk = disk && !refresh ? disk : readProject(root, pf, disk.get());
     index.files = index.disk->parsed;
     const auto &names = index.disk->names;
     for (const auto &[key, bytes] : buffers.asKeyValueRange()) {
         const auto path = names.value(key);
         if (path.isEmpty())
+            continue;
+        const auto original = index.disk->parsed.constFind(path);
+        if (original != index.disk->parsed.cend() && !original->malformed && original->source.toUtf8() == bytes)
             continue;
         auto doc = path.endsWith(".txt", Qt::CaseInsensitive)
             ? Content::script(path, QString::fromUtf8(bytes))
@@ -370,6 +395,7 @@ GameIndex VanillaAdapter::scan(const QString &root, const QMap<QString, QByteArr
             index.files.insert(path,Content::script("HackScripts/" + path,text));
     }
     Content::resolve(index);
+    if (pf) PathfinderAdapter::resolve(index);
     // 只登记边，不递归展开。共享引用和循环调用均保留。
     for (auto [path, doc] : index.files.asKeyValueRange()) {
         for (auto &e : doc.elements) {
@@ -393,6 +419,7 @@ GameIndex VanillaAdapter::scan(const QString &root, const QMap<QString, QByteArr
                 doc.issues.append({e.line, tr("引用类型不符：%1").arg(actual)});
         }
     }
+    indexDefinitions(index);
     diagnose(index);
     return index;
 }

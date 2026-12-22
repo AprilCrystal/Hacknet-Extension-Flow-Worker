@@ -1,0 +1,21 @@
+{
+  "table": "Computer",
+  "version": "PF",
+  "entries": [
+    {
+      "tag": "PFPorts",
+      "attributes": {
+        "replace": "bool"
+      },
+      "value": "protocol",
+      "description": "协议列表或子元素，replace 为 true 时先清空已有端口"
+    },
+    {
+      "tag": "FastActionHost",
+      "description": "快速延迟动作宿主"
+    },
+    {
+      "tag": "PorthackHeart"
+    }
+  ]
+}

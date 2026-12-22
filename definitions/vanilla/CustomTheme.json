@@ -1,0 +1,34 @@
+{
+  "table": "CustomTheme",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "themeLayout",
+      "value": "text"
+    },
+    {
+      "tag": "themeBackgroundImage",
+      "value": "image"
+    },
+    {
+      "tag": "backgroundColor",
+      "value": "text"
+    },
+    {
+      "tag": "defaultHighlightColor",
+      "value": "text"
+    },
+    {
+      "tag": "defaultTopBarColor",
+      "value": "text"
+    },
+    {
+      "tag": "defaultBottomBarColor",
+      "value": "text"
+    },
+    {
+      "tag": "warningColor",
+      "value": "text"
+    }
+  ]
+}

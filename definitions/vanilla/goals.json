@@ -1,0 +1,19 @@
+{
+  "table": "goals",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "goal",
+      "template": "goal type=\"\"",
+      "attributes": {
+        "type": "goalTypes",
+        "target": "computer",
+        "file": "text",
+        "path": "text"
+      },
+      "required": [
+        "type"
+      ]
+    }
+  ]
+}

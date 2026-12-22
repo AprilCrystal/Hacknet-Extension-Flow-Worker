@@ -1,0 +1,20 @@
+{
+  "table": "Computer.IRCDaemon",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "user",
+      "template": "user name=\"\"",
+      "attributes": {
+        "name": "text"
+      }
+    },
+    {
+      "tag": "post",
+      "template": "post user=\"\"",
+      "attributes": {
+        "user": "text"
+      }
+    }
+  ]
+}

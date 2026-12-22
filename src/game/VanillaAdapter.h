@@ -1,4 +1,5 @@
 #pragma once
+#include "Definitions.h"
 #include <QMap>
 #include <QStringList>
 #include <memory>
@@ -12,8 +13,11 @@ struct ModEntry
 {
     QString kind, name, type, dll, source;
     QStringList fields;
-    QString table, tag;
+    QString table, tag, content, contentKind;
+    QMap<QString,QString> fieldKinds;
+    bool delayable = false;
     QString initial() const;
+    bool operator==(const ModEntry &) const = default;
 };
 
 struct PfCatalog
@@ -22,7 +26,10 @@ struct PfCatalog
     QList<ModEntry> entries;
     QMap<QString, int> lookup;
     QStringList warnings;
-    static PfCatalog scan(const QString &root);
+    struct Metadata { QByteArray digest, data; };
+    QMap<QString,Metadata> metadata;
+    int reused = 0;
+    static PfCatalog scan(const QString &root, const PfCatalog *previous = nullptr);
     QStringList choices(const QString &table) const;
     const ModEntry *find(const QString &table, const QString &name) const;
 };
@@ -30,7 +37,9 @@ struct PfCatalog
 struct GameElement
 {
     QString tag;
-    QString plugin, customTable;
+    QString plugin, customTable, contentField;
+    QStringList portSummary;
+    bool delayableMod = false;
     QStringList customFields;
     QString text;
     QMap<QString, QString> attributes;
@@ -42,6 +51,7 @@ struct GameElement
     QString target;
     ResourceKind expected = ResourceKind::Other;
     double delay = 0;
+    QString uuid;
     int ordinal = 0;
     int begin = -1, openEnd = -1, closeBegin = -1, end = -1;
 };
@@ -60,14 +70,17 @@ struct GameResource
     bool malformed = false;
     QString source;
     bool editable = false;
+    QString uuid;
 };
 
 struct ProjectSnapshot
 {
     bool pathfinder = false;
     PfCatalog mods;
+    Definitions definitions;
     QMap<QString, QString> names;
     QMap<QString, GameResource> parsed;
+    int reused = 0;
 };
 
 struct GameIndex
@@ -88,11 +101,18 @@ QStringList templates();
 QString templateText(const QString &type, const QString &id);
 }
 
+class PathfinderAdapter
+{
+public:
+    static void resolve(GameIndex &index);
+    static QStringList visibleNodes(const QString &text);
+};
+
 class VanillaAdapter
 {
 public:
     static GameResource parse(const QString &path, const QString &source, const PfCatalog *mods = nullptr);
     static GameIndex scan(const QString &root, const QMap<QString, QByteArray> &buffers,
-                          std::shared_ptr<const ProjectSnapshot> disk = {}, bool pathfinder = false);
+                          std::shared_ptr<const ProjectSnapshot> disk = {}, bool pathfinder = false, bool refresh = false);
 };
 }

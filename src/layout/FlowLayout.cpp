@@ -1,4 +1,5 @@
 #include "FlowLayout.h"
+#include <QUuid>
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -149,6 +150,8 @@ struct Timeline
         }
         auto group = [&](const GameElement &e, QString name, QString detail) {
             const auto root = add(FlowKind::Event, name, detail, path, e, 0, 0);
+            if (index.disk && index.disk->pathfinder && e.tag == "StartingActions")
+                section.nodes[root].tooltip += tr("\nPF · 新开局在节点加载后执行，读档时跳过");
             if (e.role == Role::Command || e.tag == "StartingActions" || e.tag == "Faction")
                 follow(path, e, root, 0);
         };
@@ -189,8 +192,19 @@ struct Timeline
 
 // Rebuild chain partitions in traversal order. The trigger of a delayed
 // action belongs to its mount, including when that mount starts a new group.
-void partition(FlowSection &s, const QJsonObject &names)
+void partition(FlowSection &s, const QJsonObject &names, const GameIndex &index)
 {
+    const auto owner = index.files.value(s.path).uuid;
+    auto view = [&](FlowNode &node, int repeat) {
+        auto doc = index.files.constFind(node.path);
+        if (doc == index.files.cend() || node.ordinal < 0 || node.ordinal >= doc->elements.size()) return QString();
+        const auto id = doc->elements.at(node.ordinal).uuid;
+        if (id.isEmpty()) return QString();
+        const auto scope = owner.isEmpty() ? s.path : owner;
+        return QUuid::createUuidV5(QUuid(id),scope + "|" + QString::number(int(node.kind)) + "|" +
+                                   QString::number(repeat)).toString(QUuid::WithoutBraces);
+    };
+    if (!s.nodes.isEmpty()) s.nodes[0].viewId = view(s.nodes[0],0);
     QList<int> parents(s.nodes.size(), 0);
     for (const auto &edge : s.edges)
         if (!edge.loop)
@@ -204,7 +218,10 @@ void partition(FlowSection &s, const QJsonObject &names)
         auto &n = s.nodes[i];
         const auto &parent = s.nodes.at(parents[i]);
         auto prefix = QString("%1|%2|%3|%4").arg(s.path, n.path).arg(n.ordinal).arg(int(n.kind));
-        n.key = prefix + "|" + QString::number(repeats[prefix]++);
+        const int repeat = repeats[prefix]++;
+        n.legacyKey = prefix + "|" + QString::number(repeat);
+        n.viewId = view(n,repeat);
+        n.key = n.viewId.isEmpty() || names.contains(n.legacyKey) ? n.legacyKey : n.viewId;
         if (!parents[i] || (n.kind != FlowKind::Trigger && names.contains(n.key))) {
             n.group = members.size();
             members.append(QList<int>{});
@@ -223,34 +240,83 @@ void partition(FlowSection &s, const QJsonObject &names)
         else if (n.detail.startsWith('+') && n.detail.endsWith(" s"))
             n.detail = timeLabel(n.seconds);
     }
+    // Only sibling conditions of one invocation fan out. Each branch owns
+    // its time columns, while ordinary simultaneous actions stay stacked.
+    QList<QList<int>> children(s.nodes.size());
+    for (int i = 1; i < s.nodes.size(); ++i)
+        if (s.nodes.at(parents[i]).group == s.nodes.at(i).group)
+            children[parents[i]].append(i);
     double left = 246;
     for (const auto &ids : members) {
-        QMap<double, double> columns;
-        for (int i : ids)
-            columns.insert(s.nodes.at(i).seconds, 0);
-        double x = left + 58, last = 0;
-        for (auto [t, pos] : columns.asKeyValueRange()) {
-            if (t > last)
-                x += kPitch + qMin(360., qMax(0., t - last - 0.5) * 84.);
-            pos = x;
-            last = t;
+        struct Lane {
+            QMap<double,double> columns;
+            int row = 0;
+            double right = 0;
+        };
+        QList<Lane> lanes(1);
+        QHash<int,int> laneOf;
+        QSet<int> forks;
+        for (int i : ids) {
+            int parent = parents.at(i);
+            int lane = laneOf.value(parent);
+            if (s.nodes.at(parent).group == s.nodes.at(i).group &&
+                s.nodes.at(parent).kind == FlowKind::File && children.at(parent).size() > 1 &&
+                s.nodes.at(i).kind == FlowKind::Condition) {
+                forks.insert(parent);
+                lane = lanes.size();
+                lanes.append(Lane{});
+            }
+            laneOf.insert(i,lane);
+            lanes[lane].columns.insert(s.nodes.at(i).seconds,0);
         }
-        int row = 0;
+        int rows = 0;
+        auto placeColumns = [&](Lane &lane, double start) {
+            double x = start, last = lane.columns.firstKey();
+            for (auto [t,pos] : lane.columns.asKeyValueRange()) {
+                if (t > last)
+                    x += kPitch + qMin(360., qMax(0.,t - last - 0.5) * 84.);
+                pos = x;
+                last = t;
+            }
+            lane.right = x + kWidth;
+        };
+        placeColumns(lanes[0],left + 58);
         for (int i : ids) {
             auto &n = s.nodes[i];
+            auto &lane = lanes[laneOf.value(i)];
+            const auto parent = parents.at(i);
+            if (forks.contains(parent) && n.kind == FlowKind::Condition) {
+                auto &base = lanes[laneOf.value(parent)];
+                const auto &file = s.nodes.at(parent).box;
+                lane.row = 1 + qRound(qAbs(file.top()-32) / 76.);
+                placeColumns(lane, children.at(parent).first() == i ? file.x() : base.right + 114);
+            }
             if (n.kind != FlowKind::Trigger)
-                ++row;
-            const double y = 32 + (row - 1) * 68;
-            n.box.moveTo(columns.value(n.seconds), s.upward ? 64 - y : y);
+                ++lane.row;
+            n.box.moveTo(lane.columns.value(n.seconds),32 + (s.upward ? -76 : 76) * (lane.row - 1));
+            rows = qMax(rows,lane.row);
+            // On leaving a branch, reserve its entire footprint for its siblings.
+            int current = i;
+            if (!children.at(current).isEmpty()) continue;
+            while (true) {
+                int up = parents.at(current);
+                if (!laneOf.contains(up)) break;
+                auto &base = lanes[laneOf.value(up)];
+                const auto &child = lanes.at(laneOf.value(current));
+                base.right = qMax(base.right,child.right);
+                base.row = qMax(base.row,child.row);
+                if (children.at(up).last() != current) break;
+                current = up;
+            }
         }
-        const double h = 26 + row * 68;
-        s.groups.append(QRectF(left, s.upward ? 112 - h : 0, x + kWidth + 58 - left, h));
+        const double h = 24 + rows * 76;
+        s.groups.append(QRectF(left, s.upward ? 112 - h : 0, lanes.first().right + 58 - left, h));
         s.height = qMax(s.height, h);
         left = s.groups.last().right() + 22;
     }
 }
 
-void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, int> &placed)
+void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, int> &placed, const GameIndex &index)
 {
     QMap<int, int> incoming;
     QMultiMap<int, int> forward;
@@ -295,7 +361,7 @@ void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, in
         }
     }
     for (auto &s : out.sections)
-        partition(s, layout.value("groups").toObject());
+        partition(s, layout.value("groups").toObject(),index);
 
     const auto joins = layout.value("joins").toObject();
     for (auto [source, value] : joins.asKeyValueRange()) {
@@ -306,7 +372,7 @@ void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, in
         const auto &dest = out.sections.at(b);
         int target = 0;
         const auto key = join.value("node").toString();
-        while (target < dest.nodes.size() && dest.nodes.at(target).key != key)
+        while (target < dest.nodes.size() && dest.nodes.at(target).key != key && dest.nodes.at(target).legacyKey != key && dest.nodes.at(target).viewId != key)
             ++target;
         if (target == dest.nodes.size())
             continue;
@@ -348,9 +414,12 @@ FlowLayout FlowLayout::resource(const GameIndex &index, const QString &path, con
             timeline.follow(path,e,item,0);
         }
     } else {
-        timeline.expand(path,it.value(),0,0);
+        const bool multiple = std::count_if(it->elements.cbegin(),it->elements.cend(),
+            [](const auto &e){ return e.role == Role::Condition || e.role == Role::Trigger; }) > 1;
+        const int file = multiple ? timeline.add(FlowKind::File,root.tag,tr("条件入口"),path,root,0,0) : 0;
+        timeline.expand(path,it.value(),file,0);
     }
-    partition(s,layout.value("groups").toObject());
+    partition(s,layout.value("groups").toObject(),index);
     flow.sections.append(s);
     return flow;
 }
@@ -403,13 +472,23 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout)
     const auto axes = layout.value("axes").toObject();
     for (auto [id, value] : axes.asKeyValueRange()) {
         const auto axis = value.toObject();
-        const auto path = axis.value("path").toString();
+        auto path = axis.value("path").toString();
+        const auto wanted = axis.value("uuid").toString();
+        const bool byId = !wanted.isEmpty() && !index.files.isEmpty() &&
+            std::any_of(index.files.cbegin(),index.files.cend(),[](const auto &d){ return !d.uuid.isEmpty(); });
+        if (byId) {
+            for (auto [candidate,doc] : index.files.asKeyValueRange())
+                if (std::any_of(doc.elements.cbegin(),doc.elements.cend(),[&](const auto &e){return e.uuid == wanted;})) {
+                    path = candidate;
+                    break;
+                }
+        }
         const auto file = index.files.constFind(path);
         if (file == index.files.cend())
             continue;
         for (const auto &e : file->elements) {
-            if (e.role != Role::Action || e.ordinal != axis.value("ordinal").toInt(-1)
-                || e.tag != axis.value("tag").toString())
+            if (e.role != Role::Action || (byId ? e.uuid != wanted : (e.ordinal != axis.value("ordinal").toInt(-1)
+                || e.tag != axis.value("tag").toString())))
                 continue;
             FlowSection section;
             section.path = id.toString();
@@ -423,7 +502,7 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout)
             break;
         }
     }
-    organize(out, layout, placed);
+    organize(out, layout, placed, index);
     return out;
 }
 }

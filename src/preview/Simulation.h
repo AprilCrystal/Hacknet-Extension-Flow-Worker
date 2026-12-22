@@ -17,7 +17,7 @@ public:
     QList<Event> history;
     QList<ElementRef> waiting;
     QMap<QPair<double,int>,ElementRef> pending;
-    void reset(const GameIndex &source);
+    void reset(const GameIndex &source, bool skipStartingActions = false);
     void simulate(ElementRef ref);
     void advance();
     void complete();

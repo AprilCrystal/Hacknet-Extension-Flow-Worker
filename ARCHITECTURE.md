@@ -10,7 +10,7 @@
 | 外观 | 自定义现代 IDE，允许加载 Hacknet Theme 作为编辑器外观主题 |
 | 源码编辑 | 原生集成 Scintilla，验证 Qt 嵌入、中文输入和项目级撤销 |
 | 流程图 | 默认在同一画布向右展开时间轴，允许独立标签页。Ctrl + 滚轮以鼠标指针为缩放中心 |
-| 授权 | 计划开源，暂不商业化。具体许可证尚未选定，发布前核对第三方组件及资源的授权和随附声明 |
+| 授权 | 项目源码采用 [MIT 许可证](LICENSE)，暂不商业化。发布前核对第三方组件及资源的授权和随附声明 |
 | 语言 | 中文优先，预留英文。界面文案统一通过 Qt 翻译机制管理 |
 
 ## 暂定实现方案
@@ -40,7 +40,7 @@
 | `src/preview/` | IRC、DHS、BGM、节点地图和主题预览 |
 | `src/publishing/` | 发布校验、过滤和独立输出目录 |
 
-根目录保留 `definitions/vanilla/` 与未来的 `definitions/pathfinder/`，以及 `resources/`、`translations/`、`tests/`、`third_party/`、`cmake/`、`scripts/` 和 `docs/`。按功能落地逐步创建。
+根目录保留 `definitions/vanilla/` 与 `definitions/pathfinder/`，以及 `resources/`、`translations/`、`tests/`、`third_party/`、`cmake/`、`scripts/` 和 `docs/`。按功能落地逐步创建。
 
 依赖单向组织。应用入口装配服务，界面通过编辑服务提交操作，核心模型不引用 QWidget 或 QGraphicsItem。布局模块读取对象和几何数据，输出位置与连线路径。游戏对象、布局记录和图形项以 Object ID、View ID 关联，可使用 QString、QUuid、QHash 等 Qt Core 类型。
 
@@ -55,7 +55,7 @@
 
 - 用 ICodeEditor 封装 Scintilla 的文本读写、区间替换、定位和诊断显示。文档层统一转换 UTF-8 字节、QString 的 UTF-16 位置与行列。验证中文、表情、CRLF、输入法组合输入及分屏双向定位。
 - 原始文本作为游戏内容的权威数据源。优先验证 Tree-sitter XML 的增量解析、CST、错误恢复及位置映射，使用 QXmlStreamReader 辅助严格语法检查。用注释、实体、CDATA、错误 XML 和原版特殊写法测试原样保存与最小修改。编辑器配置与元数据暂用 QJsonDocument。
-- IGameAdapter 提供目标版本、语义解析、校验和定义库接口。先实现 VanillaAdapter，按 Mission、Computer、Action 等拆分解析器。未来 PathfinderAdapter 复用基础能力并覆盖差异。版本判断集中在适配器选择和版本规则中。
+- IGameAdapter 提供目标版本、语义解析、校验和定义库接口。先实现 VanillaAdapter，按 Mission、Computer、Action 等拆分解析器。PathfinderAdapter 复用原版索引，按 PF 模式补充协议、初始节点、语言和插件字段规则。PfReader 独立进程静态读取元数据。版本判断集中在适配器选择和版本规则中。
 - 画布、属性面板和源码编辑统一经过 EditorService。以 QUndoStack、QUndoCommand 实现项目级历史，协调 Scintilla 内部历史，避免一次输入被重复撤销。跨文件剪切、资源重命名等操作按事务撤销。
 - 主线程负责交互、图形项变更和呈现。文件扫描、解析、索引、诊断、布局计算和发布复制使用后台任务。传入不可变快照及修订号，仅应用仍匹配当前版本的结果。
 
@@ -76,5 +76,8 @@
 | M6 | Phase、Group、游离时间轴与分支汇合 |
 | M7 | Computer、Daemon、Faction、HackScript 等原版内容支持 |
 | M8 | 资源预览、状态模拟和综合诊断 |
+| M8.1 | XML 智能补全、开放定义库、悬停帮助和引用跳转，接入 PF 与 Mod 元数据 |
+| M8.2 | 文档、对象与视图 UUID，外部文件监听、自动保存、恢复和冲突合并 |
+| M8.3 | 流程图条件分栏、连线路由与画布交互优化 |
 | M9 | 发布、性能优化与原版兼容性回归测试 |
-| M10 | Pathfinder 适配 |
+| M10 | Pathfinder 入口、任务、动作延迟、PFPorts、Mod 元数据与模拟、发布回归 |

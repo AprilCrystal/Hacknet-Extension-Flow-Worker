@@ -1,0 +1,14 @@
+{
+  "table": "CustomFaction",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Action",
+      "template": "Action ValueRequired=\"1\"",
+      "attributes": {
+        "ValueRequired": "number",
+        "Flags": "text"
+      }
+    }
+  ]
+}

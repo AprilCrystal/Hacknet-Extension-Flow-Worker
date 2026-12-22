@@ -1,0 +1,246 @@
+{
+  "table": "Computer",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "file",
+      "template": "file path=\"home\" name=\"Data\"",
+      "attributes": {
+        "path": "text",
+        "name": "text"
+      },
+      "value": "executable"
+    },
+    {
+      "tag": "encryptedFile",
+      "template": "encryptedFile path=\"home\" name=\"Data\"",
+      "attributes": {
+        "path": "text",
+        "name": "text"
+      }
+    },
+    {
+      "tag": "link",
+      "template": "link target=\"\"",
+      "attributes": {
+        "target": "computer"
+      }
+    },
+    {
+      "tag": "dlink",
+      "template": "dlink target=\"\"",
+      "attributes": {
+        "target": "computer"
+      }
+    },
+    {
+      "tag": "positionNear",
+      "template": "positionNear target=\"\"",
+      "attributes": {
+        "target": "computer"
+      }
+    },
+    {
+      "tag": "ports"
+    },
+    {
+      "tag": "portRemap"
+    },
+    {
+      "tag": "portsForCrack",
+      "template": "portsForCrack val=\"1\"",
+      "attributes": {
+        "val": "text"
+      }
+    },
+    {
+      "tag": "admin",
+      "template": "admin type=\"basic\"",
+      "attributes": {
+        "type": "admins",
+        "resetPassword": "bool",
+        "isSuper": "bool"
+      }
+    },
+    {
+      "tag": "adminPass",
+      "template": "adminPass pass=\"\"",
+      "attributes": {
+        "pass": "text"
+      }
+    },
+    {
+      "tag": "proxy",
+      "template": "proxy time=\"1\"",
+      "attributes": {
+        "time": "text"
+      }
+    },
+    {
+      "tag": "firewall",
+      "template": "firewall level=\"1\"",
+      "attributes": {
+        "level": "text"
+      }
+    },
+    {
+      "tag": "trace",
+      "template": "trace time=\"60\"",
+      "attributes": {
+        "time": "text"
+      }
+    },
+    {
+      "tag": "account",
+      "template": "account username=\"\" password=\"\"",
+      "attributes": {
+        "username": "text",
+        "password": "text"
+      }
+    },
+    {
+      "tag": "missionHubServer",
+      "template": "missionHubServer missionFolderPath=\"Missions\"",
+      "attributes": {
+        "missionFolderPath": "text"
+      }
+    },
+    {
+      "tag": "missionListingServer"
+    },
+    {
+      "tag": "variableMissionListingServer",
+      "template": "variableMissionListingServer articleFolderPath=\"\"",
+      "attributes": {
+        "articleFolderPath": "text"
+      }
+    },
+    {
+      "tag": "mailServer"
+    },
+    {
+      "tag": "addEmailDaemon"
+    },
+    {
+      "tag": "messageBoard"
+    },
+    {
+      "tag": "addWebServer",
+      "template": "addWebServer url=\"\"",
+      "attributes": {
+        "url": "file"
+      }
+    },
+    {
+      "tag": "addOnlineWebServer",
+      "template": "addOnlineWebServer url=\"\"",
+      "attributes": {
+        "url": "text"
+      }
+    },
+    {
+      "tag": "uploadServerDaemon"
+    },
+    {
+      "tag": "DHSDaemon",
+      "template": "DHSDaemon groupName=\"DHS\"",
+      "attributes": {
+        "groupName": "text"
+      }
+    },
+    {
+      "tag": "IRCDaemon",
+      "template": "IRCDaemon name=\"IRC\"",
+      "attributes": {
+        "name": "text"
+      }
+    },
+    {
+      "tag": "DatabaseDaemon"
+    },
+    {
+      "tag": "WhitelistAuthenticatorDaemon"
+    },
+    {
+      "tag": "MarkovTextDaemon",
+      "template": "MarkovTextDaemon SourceFilesContentFolder=\"\"",
+      "attributes": {
+        "SourceFilesContentFolder": "text"
+      }
+    },
+    {
+      "tag": "LogoCustomConnectDisplayDaemon"
+    },
+    {
+      "tag": "LogoDaemon",
+      "template": "LogoDaemon LogoImagePath=\"\"",
+      "attributes": {
+        "LogoImagePath": "image"
+      }
+    },
+    {
+      "tag": "CreditsDaemon",
+      "attributes": {
+        "ConditionalActionSetToRunOnButtonPressPath": "actions"
+      }
+    },
+    {
+      "tag": "DLCCredits",
+      "attributes": {
+        "ConditionalActionSetToRunOnButtonPressPath": "actions"
+      }
+    },
+    {
+      "tag": "CustomConnectDisplayDaemon"
+    },
+    {
+      "tag": "FastActionHost"
+    },
+    {
+      "tag": "SongChangerDaemon"
+    },
+    {
+      "tag": "MedicalDatabase"
+    },
+    {
+      "tag": "HeartMonitor"
+    },
+    {
+      "tag": "PointClicker"
+    },
+    {
+      "tag": "AircraftDaemon"
+    },
+    {
+      "tag": "PorthackHeart"
+    },
+    {
+      "tag": "Memory"
+    },
+    {
+      "tag": "memoryDumpFile"
+    },
+    {
+      "tag": "customthemefile",
+      "template": "customthemefile themePath=\"\"",
+      "attributes": {
+        "themePath": "theme"
+      }
+    },
+    {
+      "tag": "eosDevice"
+    },
+    {
+      "tag": "deathRowDatabase"
+    },
+    {
+      "tag": "academicDatabase"
+    },
+    {
+      "tag": "ispSystem"
+    },
+    {
+      "tag": "tracker"
+    }
+  ]
+}

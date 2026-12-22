@@ -1,0 +1,43 @@
+{
+  "table": "ConditionalActions",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Instantly",
+      "description": "加载条件动作文件后立即触发",
+      "attributes": {
+        "needsMissionComplete": "bool"
+      }
+    },
+    {
+      "tag": "HasFlags",
+      "template": "HasFlags requiredFlags=\"\"",
+      "attributes": {
+        "requiredFlags": "text"
+      },
+      "description": "满足 requiredFlags 指定的标记后触发"
+    },
+    {
+      "tag": "OnConnect",
+      "template": "OnConnect target=\"\"",
+      "attributes": {
+        "target": "computer",
+        "needsMissionComplete": "bool",
+        "requiredFlags": "text"
+      }
+    },
+    {
+      "tag": "OnAdminGained",
+      "template": "OnAdminGained target=\"\"",
+      "attributes": {
+        "target": "computer"
+      }
+    },
+    {
+      "tag": "OnDisconnect",
+      "attributes": {
+        "target": "computer"
+      }
+    }
+  ]
+}

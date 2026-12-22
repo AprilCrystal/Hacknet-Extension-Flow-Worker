@@ -7,6 +7,11 @@
 #include <QStandardItemModel>
 #include "ui/FileTabs.h"
 #include "ui/GamePanel.h"
+#include "ui/ProjectGuard.h"
+#include <QPushButton>
+#include <QLabel>
+#include <QUuid>
+#include <QSaveFile>
 #include "ui/CallsPanel.h"
 #include <QTableWidget>
 #include <QSplitter>
@@ -23,8 +28,13 @@
 #include <QTimer>
 #include <QStackedWidget>
 #include "project/Project.h"
+#include "publishing/Publisher.h"
+#include <QFileDialog>
+#include <QElapsedTimer>
 #include <QFileSystemModel>
 #include <QTreeView>
+#include <QTreeWidget>
+#include <QDialog>
 #include <QXmlStreamReader>
 
 #include <QAction>
@@ -35,12 +45,226 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QSignalSpy>
 
 class WindowTest : public QObject
 {
     Q_OBJECT
 
 private slots:
+    void publishExtension()
+    {
+        using namespace hefw;
+        QTemporaryDir project, output;
+        QVERIFY(project.isValid() && output.isValid());
+        auto p = Project::create(project.path());
+        QVERIFY(p.error.isEmpty());
+        auto put = [&](QString name, QByteArray data) {
+            QFile f(project.filePath(name));
+            QVERIFY(QDir().mkpath(QFileInfo(f).absolutePath()));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write(data),data.size());
+        };
+        const QByteArray entry = "\xEF\xBB\xBF<HacknetExtension>\r\n<Name>Test</Name>"
+            "<StartingMission>missions/start.xml</StartingMission><StartingActions>NONE</StartingActions>"
+            "<!-- preserve -->\r\n</HacknetExtension>";
+        put("ExtensionInfo.xml",entry);
+        put("Nodes/sub/host.xml","<Computer id='host'/>");
+        put("Nodes/Hidden.XML","<Computer id='other'/>");
+        put("Missions/unlinked.xml","<mission><nextMission>NONE</nextMission></mission>");
+        put("插件/资源.foo",QByteArray("a\0b",3));
+        put(".hefw/recovery/test.xml","draft");
+        put(".git/config","private");
+        put("Nodes/a.xml.bak","backup");
+        put("dir/save.autosave","draft");
+        QVERIFY(!Publication::prepare(project.path(),project.path(),false).error.isEmpty());
+        QVERIFY(!Publication::prepare(project.path(),project.filePath("Nodes"),false).error.isEmpty());
+        std::atomic_bool stop{true};
+        QVERIFY(!Publication::prepare(project.path(),output.path(),false,&stop).error.isEmpty());
+        QVERIFY(QDir(output.path()).isEmpty(QDir::AllEntries|QDir::NoDotAndDotDot|QDir::Hidden));
+        auto copy = Publication::prepare(project.path(),output.path(),false);
+        QVERIFY2(copy.error.isEmpty(),qPrintable(copy.error));
+        QVERIFY(!QFileInfo::exists(copy.destination));
+        QVERIFY(copy.warnings.join('\n').contains("Hidden.XML"));
+        QVERIFY(copy.errors.isEmpty());
+        QCOMPARE(copy.files.size(),6);
+        QVERIFY(copy.commit().isEmpty());
+        QDir dest(copy.destination);
+        QVERIFY(dest.exists("Missions/unlinked.xml"));
+        QVERIFY(!dest.exists(".hefw") && !dest.exists(".git") && !dest.exists(QFileInfo(p.file).fileName()));
+        for (const auto &path : copy.files) {
+            QFile a(project.filePath(path)),b(dest.filePath(path));
+            QVERIFY(a.open(QIODevice::ReadOnly) && b.open(QIODevice::ReadOnly));
+            QCOMPARE(a.readAll(),b.readAll());
+        }
+        auto index = VanillaAdapter::scan(dest.path(),{});
+        QCOMPARE(index.computers.value("host"),"Nodes/sub/host.xml");
+        QCOMPARE(index.files.value("ExtensionInfo.xml").elements.at(2).target,"Missions/Start.xml");
+        QVERIFY(index.files.value("ExtensionInfo.xml").elements.at(3).reference.isEmpty());
+        QVERIFY(!Publication::prepare(project.path(),output.path(),false).error.isEmpty());
+        QTemporaryDir other;
+        put("ExtensionInfo.xml","<HacknetExtension><StartingMission>Missing.xml</StartingMission></HacknetExtension>");
+        put("Missions/unlinked.xml","<mission>");
+        auto broken = Publication::prepare(project.path(),other.path(),false);
+        QVERIFY(!broken.errors.isEmpty());
+        QVERIFY(broken.warnings.join('\n').contains("Missing.xml"));
+        QVERIFY(!broken.commit().isEmpty());
+        QVERIFY(!QFileInfo::exists(broken.destination));
+        put("ExtensionInfo.xml","<HacknetExtension>");
+        QVERIFY(!Publication::prepare(project.path(),other.path(),false).error.isEmpty());
+    }
+
+    void vanillaCompatibility()
+    {
+        using namespace hefw;
+        QTemporaryDir src, out;
+        QVERIFY(Project::create(src.path()).error.isEmpty());
+        auto put = [&](QString path,QByteArray bytes) {
+            QFile f(src.filePath(path));
+            QVERIFY(QDir().mkpath(QFileInfo(f).absolutePath()));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write(bytes),bytes.size());
+        };
+        put("ExtensionInfo.xml","<HacknetExtension><Name>Demo</Name><StartingMission>NONE</StartingMission>"
+            "<IntroStartupSong>Music/demo</IntroStartupSong><WorkshopPreviewImagePath>Logo.png</WorkshopPreviewImagePath>"
+            "<StartingActions>Boot.xml</StartingActions></HacknetExtension>");
+        put("Music/demo.ogg","music");
+        put("Logo.png",QByteArray(1000000,'x'));
+        put("People/Sub/Person.xml","<Person/>");
+        put("Boot.xml","<ConditionalActions><Instantly><AddIRCMessage TargetComp='irc' Author='A' Delay='-15'>log</AddIRCMessage>"
+            "</Instantly></ConditionalActions>");
+        put("Nodes/irc.xml","<Computer id='irc'><IRCDaemon/></Computer>");
+        put("Missions/Start.xml","<mission><goals><goal type='GetString' target='irc'/><goal type='hasflag' target='flag'/></goals></mission>");
+        const auto index = VanillaAdapter::scan(src.path(),{});
+        QVERIFY(index.files.value("Missions/Start.xml").elements.at(2).links.isEmpty());
+        auto copy = Publication::prepare(src.path(),out.path(),false);
+        QVERIFY2(copy.error.isEmpty(),qPrintable(copy.error));
+        QVERIFY2(copy.errors.isEmpty(),qPrintable(copy.errors.join('\n')));
+        auto messages = copy.warnings.join('\n');
+        QVERIFY(messages.contains("People/Sub/Person.xml") && messages.contains("VerifyExtensionInfo"));
+        QVERIFY(messages.contains("WorkshopPreviewImagePath") && !messages.contains("IntroStartupSong"));
+        QVERIFY(!messages.contains("target = flag"));
+        auto pf = Publication::prepare(src.path(),out.path(),true);
+        QVERIFY(!pf.warnings.join('\n').contains("VerifyExtensionInfo"));
+        put("Nodes/irc.xml","<Computer id='new'><IRCDaemon/></Computer>");
+        auto fresh = VanillaAdapter::scan(src.path(),{},index.disk,false,true);
+        QVERIFY(fresh.computers.contains("new") && !fresh.computers.contains("irc"));
+        QCOMPARE(fresh.disk->reused,index.disk->parsed.size()-1);
+    }
+
+    void publishDialog()
+    {
+        using namespace hefw;
+        QTemporaryDir src, out;
+        auto project = Project::create(src.path());
+        QVERIFY(project.error.isEmpty());
+        QSettings settings(out.filePath("workspace.ini"),QSettings::IniFormat);
+        settings.setValue("publishParent",out.path());
+        MainWindow window(settings);
+        auto *action = window.findChild<QAction *>("publishExtension");
+        QVERIFY(action && !action->isEnabled());
+        window.show();
+        window.openProject(project.file);
+        QVERIFY(action->isEnabled());
+        bool reviewed = false;
+        QTimer timer;
+        const bool old = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        connect(&timer,&QTimer::timeout,&window,[&] {
+            auto *modal = QApplication::activeModalWidget();
+            if (auto *picker = qobject_cast<QFileDialog *>(modal)) {
+                picker->setDirectory(out.path());
+                static_cast<QDialog *>(picker)->accept();
+            } else if (auto *message = qobject_cast<QMessageBox *>(modal)) {
+                message->accept();
+            } else if (modal && modal->windowTitle() == tr("发布检查")) {
+                reviewed = true;
+                if (qEnvironmentVariableIsSet("HEFW_SCREENSHOT")) modal->grab().save("M9-publish.png");
+                qobject_cast<QDialog *>(modal)->accept();
+            }
+        });
+        timer.start(80);
+        action->trigger();
+        timer.stop();
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);
+        QVERIFY(reviewed);
+        QVERIFY(QFileInfo::exists(out.filePath(QDir(src.path()).dirName()+"/ExtensionInfo.xml")));
+    }
+
+    void publishPathfinder()
+    {
+        using namespace hefw;
+        QTemporaryDir src, out;
+        QVERIFY(Project::create(src.path(),true).error.isEmpty());
+        const auto dll = src.filePath("Plugins/mod.dll");
+        QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/PfFixture.dll",dll));
+        QFile config(src.filePath("Plugins/Configs/unknown.cfg"));
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        config.write("custom");
+        config.close();
+        QFile boot(src.filePath("Boot.xml"));
+        QVERIFY(boot.open(QIODevice::WriteOnly));
+        boot.write("<ConditionalActions><WaitForSignal><SendSignal/></WaitForSignal></ConditionalActions>");
+        boot.close();
+        auto staged = Publication::prepare(src.path(),out.path(),true);
+        QVERIFY2(staged.error.isEmpty(),qPrintable(staged.error));
+        QCOMPARE(staged.plugins,1);
+        QCOMPARE(staged.registrations,15);
+        QVERIFY(staged.files.contains("Plugins/Configs/unknown.cfg"));
+        QVERIFY(staged.commit().isEmpty());
+        auto first = VanillaAdapter::scan(staged.destination,{},{},true);
+        auto warm = VanillaAdapter::scan(staged.destination,{},first.disk,true,true);
+        QCOMPARE(warm.disk->mods.reused,1);
+        QCOMPARE(warm.disk->reused,first.disk->parsed.size());
+        QVERIFY(!warm.files.value("Boot.xml").elements.last().plugin.isEmpty());
+        QFile plugin(QDir(staged.destination).filePath("Plugins/mod.dll"));
+        auto size = plugin.size();
+        QVERIFY(plugin.open(QIODevice::WriteOnly));
+        QCOMPARE(plugin.write(QByteArray(size,'x')),size);
+        plugin.close();
+        auto changed = VanillaAdapter::scan(staged.destination,{},warm.disk,true,true);
+        QCOMPARE(changed.disk->mods.reused,0);
+        QCOMPARE(changed.disk->reused,0);
+        QVERIFY(changed.files.value("Boot.xml").elements.last().plugin.isEmpty());
+    }
+
+    void releaseSamples()
+    {
+        using namespace hefw;
+        for (bool pf : {false,true}) {
+            auto root = qEnvironmentVariable(pf ? "HEFW_RELEASE_PF" : "HEFW_RELEASE_VANILLA");
+            if (root.isEmpty()) continue;
+            QTemporaryDir output;
+            auto staged = Publication::prepare(root,output.path(),pf);
+            QVERIFY2(staged.error.isEmpty(),qPrintable(staged.error));
+            QVERIFY(staged.commit(true).isEmpty());
+            QElapsedTimer timer;
+            timer.start();
+            auto first = VanillaAdapter::scan(staged.destination,{},{},pf);
+            auto cold = timer.restart();
+            auto warm = VanillaAdapter::scan(staged.destination,{},first.disk,pf,true);
+            auto elapsed = timer.elapsed();
+            qInfo() << "M9 sample" << pf << staged.files.size() << staged.bytes << "issues"
+                    << staged.errors.size() << staged.warnings.size() << "cold/warm ms" << cold << elapsed
+                    << "reused docs/dll" << warm.disk->reused << warm.disk->mods.reused;
+            if (qEnvironmentVariableIsSet("HEFW_SCREENSHOT")) {
+                qInfo().noquote() << staged.errors.join("\n");
+                qInfo().noquote() << staged.warnings.join("\n");
+            }
+            if (!pf) QVERIFY2(staged.errors.isEmpty(),qPrintable(staged.errors.join('\n')));
+            QCOMPARE(first.callers,warm.callers);
+            QCOMPARE(first.reports.size(),warm.reports.size());
+            QCOMPARE(first.files.keys(),warm.files.keys());
+            QVERIFY(warm.disk->reused > 0);
+            if (pf) QVERIFY(warm.disk->mods.reused > 0 && staged.registrations > 0);
+            else {
+                QVERIFY(first.files.contains("Missions/Intro/IntroMission1.xml"));
+                QVERIFY(first.files.contains("Actions/StartingActions.xml"));
+                QVERIFY(FlowLayout::build(first).sections.size() > 1);
+            }
+        }
+    }
+
     void editTransactions()
     {
         using namespace hefw;
@@ -91,6 +315,8 @@ private slots:
         auto reordered = service.transfer({{"A.xml", 3}}, {"A.xml", 1}, 2, false);
         QVERIFY(reordered.error.isEmpty());
         QVERIFY(reordered.replacements["A.xml"].indexOf("<SaveGame") < reordered.replacements["A.xml"].indexOf("<!--"));
+        const auto originalUuid = service.element(row)->uuid;
+        QVERIFY(!QUuid(originalUuid).isNull());
         const auto transfer = service.transfer({row}, other, -1, false);
         QVERIFY(transfer.error.isEmpty());
         QCOMPARE(transfer.replacements.size(), 2);
@@ -99,6 +325,7 @@ private slots:
         QVERIFY(tabs->applyChange(transfer).isEmpty());
         QVERIFY(!tabs->applyChange(transfer).isEmpty());
         QTRY_COMPARE(service.document("B.xml")->elements.size(), 3);
+        QCOMPARE(service.document("B.xml")->elements.last().uuid,originalUuid);
         tabs->undo();
         QCOMPARE(tabs->buffers()["a.xml"], a);
         QCOMPARE(tabs->buffers()["b.xml"], b);
@@ -111,12 +338,14 @@ private slots:
         saved.close();
         tabs->undo();
         QTRY_COMPARE(service.document("B.xml")->elements.size(), 2);
+        QCOMPARE(service.element(row)->uuid,originalUuid);
         calls->selectElement(row, true);
         auto *grid = calls->properties();
         const auto fields = grid->findItems("Delay", Qt::MatchExactly);
         QCOMPARE(fields.size(), 1);
         grid->item(fields.first()->row(), 1)->setText("4.25");
         QTRY_COMPARE(service.element(row)->delay, 4.25);
+        QCOMPARE(service.element(row)->uuid,originalUuid);
         QVERIFY(tabs->buffers()["a.xml"].contains("Delay='4.25'"));
         tabs->setSplit(true);
         tabs->locate(row);
@@ -134,6 +363,7 @@ private slots:
         QTest::keyClick(calls, Qt::Key_V, Qt::ControlModifier);
         QTRY_COMPARE(service.document("B.xml")->elements.size(), 3);
         QCOMPARE(service.document("B.xml")->elements.at(2).delay, 4.25);
+        QVERIFY(service.document("B.xml")->elements.at(2).uuid != originalUuid);
         QVERIFY(tabs->buffers()["a.xml"].contains("RunFunction"));
         tabs->undo();
         QTRY_COMPARE(service.document("B.xml")->elements.size(), 2);
@@ -146,6 +376,159 @@ private slots:
         tabs->undo();
         QVERIFY(tabs->buffers()["a.xml"].contains("RunFunction"));
         QCOMPARE(tabs->buffers()["b.xml"], b);
+    }
+
+    void initTestCase() { QApplication::setStyle("Fusion"); }
+
+    void projectIdentity()
+    {
+        using namespace hefw;
+        QTemporaryDir temp;
+        const auto project = Project::create(temp.path());
+        QVERIFY(project.error.isEmpty());
+        QFile file(temp.filePath("Actions.xml"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray source = "<ConditionalActions><Instantly><ShowNode Target='A'/><HideNode TargetComp='B'/></Instantly></ConditionalActions>";
+        file.write(source);
+        file.close();
+        IdentityBook book;
+        book.open(temp.path());
+        auto index = VanillaAdapter::scan(temp.path(),{});
+        book.reconcile(index);
+        QVERIFY(book.publish({}).isEmpty());
+        auto doc = index.files.value("Actions.xml");
+        const auto id = doc.elements.at(2).uuid;
+        QVERIFY(!QUuid(id).isNull() && !QUuid(doc.uuid).isNull());
+        auto original = FlowLayout::resource(index,"Actions.xml",{}).sections.first();
+        const auto view = original.nodes.last().viewId;
+        QVERIFY(!QUuid(view).isNull());
+        auto copy = EditService(index).transfer({{"Actions.xml",2}},{"Actions.xml",1},2,true);
+        QVERIFY(copy.error.isEmpty());
+        book.prepare(copy,index);
+        auto next = VanillaAdapter::scan(temp.path(),{{"actions.xml",copy.replacements.value("Actions.xml").toUtf8()}},index.disk);
+        book.reconcile(next);
+        auto changed = next.files.value("Actions.xml");
+        QVERIFY(changed.elements.at(2).uuid != id);
+        QCOMPARE(changed.elements.at(3).uuid,id);
+        QCOMPARE(FlowLayout::resource(next,"Actions.xml",{}).sections.first().nodes.last().viewId,view);
+        book.reconcile(index);
+        QCOMPARE(index.files.value("Actions.xml").elements.at(2).uuid,id);
+        book.reconcile(next);
+        QCOMPARE(next.files.value("Actions.xml").elements.at(2).uuid,changed.elements.at(2).uuid);
+        const auto removal = EditService(index).transfer({{"Actions.xml",2}},{},-1,false);
+        auto after = VanillaAdapter::scan(temp.path(),{{"actions.xml",removal.replacements.value("Actions.xml").toUtf8()}},index.disk);
+        book.reconcile(after);
+        book.reconcile(index);
+        QCOMPARE(index.files.value("Actions.xml").elements.at(2).uuid,id);
+        QVERIFY(file.rename(temp.filePath("Moved.xml")));
+        IdentityBook reloaded;
+        reloaded.open(temp.path());
+        auto renamed = VanillaAdapter::scan(temp.path(),{});
+        reloaded.reconcile(renamed);
+        QCOMPARE(renamed.files.value("Moved.xml").uuid,doc.uuid);
+        QCOMPARE(reloaded.renamed.value("Actions.xml"),"Moved.xml");
+        QCOMPARE(renamed.files.value("Moved.xml").elements.at(2).uuid,id);
+        QVERIFY(reloaded.publish({}).isEmpty());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),source);
+    }
+
+    void externalEditing()
+    {
+        using namespace hefw;
+        QTemporaryDir dir;
+        QVERIFY(Project::create(dir.path()).error.isEmpty());
+        QString path = dir.filePath("项目.txt");
+        auto write = [&](QByteArray data) {
+            QSaveFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write(data),data.size());
+            QVERIFY(f.commit());
+        };
+        auto read = [&] { QFile f(path); if (!f.open(QIODevice::ReadOnly)) return QByteArray(); return f.readAll(); };
+        auto drafts = [&] { return QDir(dir.filePath(".hefw/recovery")).entryList({"*.draft"},QDir::Files); };
+        auto click = [](QString name) {
+            QTimer::singleShot(0,[name] {
+                auto *dlg = QApplication::activeModalWidget();
+                if (!dlg) return;
+                if (auto *b = dlg->findChild<QPushButton *>(name)) b->click();
+                else dlg->close();
+            });
+        };
+        write("before");
+        {
+            FileTabs tabs(new MapView,{});
+            tabs.setProjectRoot(dir.path());
+            tabs.show();
+            tabs.openFile(path);
+            auto *text = tabs.findChild<ScintillaEditor *>();
+            QVERIFY(text);
+            QTest::qWait(450);
+            write("one\r\ntwo\r\nthree");
+            QTRY_COMPARE(text->utf8(),"one\r\ntwo\r\nthree");
+            QVERIFY(!text->isModified());
+            const auto next = dir.filePath("改名.txt");
+            QVERIFY(QFile::rename(path,next));
+            path = next;
+            QTRY_COMPARE(text->property("filePath").toString(),path);
+            QVERIFY(text->replaceRange(0,3,"local"));
+            QTRY_COMPARE(drafts().size(),1);
+            QCOMPARE(read(),"one\r\ntwo\r\nthree");
+            write("one\r\ntwo\r\ndisk");
+            QTRY_VERIFY(text->property("externalChange").toBool());
+            QCOMPARE(text->utf8(),"local\r\ntwo\r\nthree");
+            click("applyMerge");
+            tabs.reviewChanges();
+            QCOMPARE(text->utf8(),"local\r\ntwo\r\ndisk");
+            QCOMPARE(read(),"one\r\ntwo\r\ndisk");
+            QVERIFY(tabs.saveCurrent());
+            QCOMPARE(read(),"local\r\ntwo\r\ndisk");
+            QVERIFY(drafts().isEmpty());
+            QVERIFY(text->replaceRange(0,5,"mine"));
+            write("theirs");
+            QTRY_VERIFY(text->property("externalChange").toBool());
+            click("keepLocal");
+            tabs.reviewChanges();
+            QCOMPARE(read(),"theirs");
+            QVERIFY(text->isModified());
+            QVERIFY(tabs.saveCurrent());
+            QCOMPARE(read(),"mine\r\ntwo\r\ndisk");
+            QVERIFY(text->replaceRange(0,4,"mine2"));
+            write("latest");
+            QTRY_VERIFY(text->property("externalChange").toBool());
+            click("useDisk");
+            tabs.reviewChanges();
+            QCOMPARE(text->utf8(),"latest");
+            QVERIFY(!text->isModified());
+            QVERIFY(text->replaceRange(0,6,"draft"));
+            QTRY_COMPARE(drafts().size(),1);
+            // Destroy without a clean close, as in an interrupted session.
+        }
+        FileTabs restored(new MapView,{});
+        restored.setProjectRoot(dir.path());
+        restored.show();
+        auto yes = [] { QTimer::singleShot(0,[] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::Yes)->click();
+        }); };
+        yes();
+        restored.reviewChanges();
+        auto *edit = restored.findChild<ScintillaEditor *>();
+        QVERIFY(edit);
+        QCOMPARE(edit->utf8(),"draft");
+        QCOMPARE(read(),"latest");
+        QVERIFY(edit->isModified());
+        QVERIFY(restored.saveCurrent());
+        QVERIFY(drafts().isEmpty());
+        QVERIFY(QFile::remove(path));
+        QTRY_VERIFY(edit->property("missing").toBool());
+        QCOMPARE(edit->utf8(),"draft");
+        yes();
+        restored.reviewChanges();
+        QCOMPARE(read(),"draft");
+        QVERIFY(!edit->property("externalChange").toBool());
+        QVERIFY(ProjectGuard::merge("a","b","c").contains("<<<<<<<"));
+        QCOMPARE(ProjectGuard::merge("a\nb","x\na\nb","a\nb\ny"),"x\na\nb\ny");
     }
 
     void flowLayout()
@@ -203,6 +586,57 @@ private slots:
         QVERIFY(flow.routes.at(2).branch);
     }
 
+    void canvasInteraction()
+    {
+        using namespace hefw;
+        FlowLayout layout;
+        for (int i = 0; i < 3; ++i) {
+            FlowSection s;
+            s.path = QString::number(i);
+            s.owner = "0";
+            s.offset = QPointF(260,140*i);
+            s.height = 96;
+            s.nodes.append({i ? FlowKind::Floating : FlowKind::Start,"Test",{},s.path,1,0,QRectF(0,0,208,84)});
+            layout.sections.append(s);
+        }
+        MapView map;
+        map.resize(980,640);
+        map.show();
+        map.setFlow(layout);
+        map.zoom(100);
+        auto *v = map.viewport();
+        auto first = map.mapFromScene(360,180);
+        auto second = map.mapFromScene(360,320);
+        QTest::mouseClick(v,Qt::LeftButton,{},first);
+        QTest::mouseClick(v,Qt::LeftButton,Qt::ControlModifier,second);
+        QCOMPARE(map.scene()->selectedItems().size(),2);
+        map.setFlow(layout);
+        QCOMPARE(map.scene()->selectedItems().size(),2);
+        QSignalSpy moves(&map,&MapView::axesMoved);
+        QTest::mousePress(v,Qt::LeftButton,{},first);
+        auto cursor = first + QPoint(40,20);
+        QTest::mouseMove(v,cursor);
+        auto wheel = [&](Qt::KeyboardModifiers modifiers) {
+            QWheelEvent e(cursor,v->mapToGlobal(cursor),{},QPoint(0,120),Qt::LeftButton,modifiers,Qt::NoScrollPhase,false);
+            QApplication::sendEvent(v,&e);
+        };
+        const auto anchor = map.mapToScene(cursor);
+        wheel(Qt::ControlModifier);
+        QCOMPARE(map.level(),110);
+        QVERIFY(QLineF(map.mapToScene(cursor),anchor).length()<1.5);
+        wheel(Qt::AltModifier);
+        QVERIFY(map.mapToScene(cursor).x() < anchor.x()-100);
+        QTest::mouseRelease(v,Qt::LeftButton,{},cursor);
+        QCOMPARE(moves.count(),1);
+        QCOMPARE(moves.first().first().toStringList().size(),2);
+        QVERIFY(QLineF(moves.first().last().toPointF(),map.mapToScene(cursor)-QPointF(360,180)).length()<2);
+        QTest::keyClick(&map,Qt::Key_F);
+        for (auto *item : map.scene()->selectedItems())
+            QVERIFY(map.viewport()->rect().contains(map.mapFromScene(item->sceneBoundingRect()).boundingRect()));
+        QTest::keyClick(&map,Qt::Key_Escape);
+        QVERIFY(map.scene()->selectedItems().isEmpty());
+    }
+
     void phaseWorkspace()
     {
         using namespace hefw;
@@ -235,6 +669,44 @@ private slots:
         QVERIFY(main.upward && !flow.sections.last().upward);
         QVERIFY(main.nodes.at(main.nodes.size() - 2).box.y() < 0);
         QCOMPARE(main.nodes.at(main.nodes.size() - 2).seconds, 5.);
+        auto checkDiagram = [](const FlowLayout &flow) {
+            MapView map;
+            map.resize(1320,650);
+            map.setFlow(flow);
+            QList<QRectF> boxes;
+            QList<QPainterPath> paths;
+            for (auto *item : map.scene()->items()) {
+                if (item->flags().testFlag(QGraphicsItem::ItemIsSelectable))
+                    boxes.append(item->sceneBoundingRect().adjusted(2,2,-2,-2));
+                if (auto *edge = dynamic_cast<QGraphicsPathItem *>(item))
+                    paths.append(QPainterPathStroker().createStroke(edge->path()));
+            }
+            QVERIFY(!paths.isEmpty());
+            for (int i=0; i<boxes.size(); ++i) {
+                for (int j=0; j<i; ++j)
+                    QVERIFY(!boxes.at(i).intersects(boxes.at(j)));
+                for (const auto &path : paths)
+                    QVERIFY2(!path.intersects(boxes.at(i)), qPrintable(QDebug::toString(boxes.at(i)) + QDebug::toString(path.boundingRect())));
+            }
+        };
+        checkDiagram(flow);
+        auto resource = FlowLayout::resource(index,"Boot.xml",{});
+        checkDiagram(resource);
+        const auto &conditions = resource.sections.first().nodes;
+        QCOMPARE(conditions.at(2).kind,FlowKind::Condition);
+        QCOMPARE(conditions.at(7).kind,FlowKind::Condition);
+        QCOMPARE(conditions.at(2).box.top(),conditions.at(7).box.top());
+        QVERIFY(conditions.at(2).box.right()<conditions.at(7).box.left());
+        if (qEnvironmentVariableIsSet("HEFW_SCREENSHOT")) {
+            MapView view;
+            view.resize(1460,510);
+            view.show();
+            view.setFlow(resource);
+            view.fit();
+            for (auto *item : view.scene()->items())
+                if (item->data(2).toInt()==1) item->setSelected(true);
+            QVERIFY(view.grab().save("M83-conditions.png"));
+        }
         auto mount = main.nodes.at(main.nodes.size() - 3);
         QCOMPARE(mount.kind, FlowKind::Mounted);
         layout["groups"] = QJsonObject{{mount.key, "Relay"}};
@@ -243,6 +715,7 @@ private slots:
         QCOMPARE(flow.sections.at(1).groups.size(), main.groups.size() + 1);
         QCOMPARE(flow.sections.at(1).nodes.at(main.nodes.size() - 2).seconds, 3.);
         QCOMPARE(flow.routes.last().targetNode, main.nodes.size() - 3);
+        checkDiagram(flow);
         QSettings settings(dir.filePath("settings.ini"), QSettings::IniFormat);
         MainWindow window(settings);
         window.show();
@@ -312,6 +785,78 @@ private slots:
         QCOMPARE(src.readAll(), xml);
     }
 
+    void pathfinderRules()
+    {
+        using namespace hefw;
+        QTemporaryDir src, out;
+        QVERIFY(Project::create(src.path(),true).error.isEmpty());
+        QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/PfFixture.dll",src.filePath("Plugins/Mod.dll")));
+        auto put = [&](QString path,QByteArray data) {
+            QFile file(src.filePath(path));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(data),data.size());
+        };
+        put("ExtensionInfo.xml","<HacknetExtension><Name>PF</Name><Language>demo-lang</Language><ModOptions/>"
+            "<StartingMission>NONE</StartingMission><StartingActions>Boot.xml</StartingActions>"
+            "<StartingVisibleNodes>hub / edge</StartingVisibleNodes></HacknetExtension>");
+        put("Missions/Start.xml","<mission><Slot/><nextMission IsSilent='true'/></mission>");
+        put("Boot.xml","<ConditionalActions><Instantly><AddAsset Delay='3'/>"
+            "<RunFunction FunctionName='addFlags:boot'/><SendSignal Name='demo'>Hello</SendSignal>"
+            "<AddAsset Delay='4' DelayHost='hub'/></Instantly></ConditionalActions>");
+        put("Nodes/Hub.xml","<Computer id='hub'><PFPorts>web,signal:5555 ssh</PFPorts>"
+            "<PFPorts><relay Number='5000'/><ssh Remove='true'/><web><Number>8080</Number></web>"
+            "<local Number='123' Display='Demo'/></PFPorts><Inbox Enabled='maybe' Mode='Bad'/></Computer>");
+        put("Nodes/Edge.xml","<Computer id='edge'><PFPorts>ssh</PFPorts><PFPorts replace='true'>smtp,ftp:21</PFPorts></Computer>");
+        const auto index = VanillaAdapter::scan(src.path(),{},{},true);
+        auto complete = [&](QString s){return XmlCursor::read(s,s.size()).candidates(index);};
+        QVERIFY(complete("<Computer><PFPorts><").contains("relay"));
+        QVERIFY(complete("<Computer><PFPorts><signal ").contains("Remove"));
+        QVERIFY(complete("<Computer><PFPorts>web,si").contains("signal"));
+        QVERIFY(complete("<HacknetExtension><Language>demo").contains("demo-lang"));
+        QVERIFY(complete("<mission><missionStart ").contains("suppress"));
+        QVERIFY(complete("<mission><").contains("Slot"));
+        const QString list = "<HacknetExtension><StartingVisibleNodes>hub / edge,hub";
+        const auto at = XmlCursor::read(list,list.indexOf("edge")+1);
+        QCOMPARE(at.token,"edge");
+        QCOMPARE(resolveValue(index,at.kind(index.disk->definitions),at.token),"Nodes/Edge.xml");
+        const auto timed = VanillaAdapter::parse("Timed.xml","<ConditionalActions><Instantly>"
+            "<TimedSignal Delay='5'/><TimedSignal Delay='5' DelayHost='hub'/></Instantly></ConditionalActions>",&index.disk->mods);
+        QCOMPARE(timed.elements.at(2).delay,0.);
+        QCOMPARE(timed.elements.at(3).delay,5.);
+        const auto hub = index.files.value("Nodes/Hub.xml");
+        QVERIFY(hub.elements.first().portSummary.contains("web:8080"));
+        QVERIFY(hub.elements.first().portSummary.contains("relay:5000"));
+        QVERIFY(!hub.elements.first().portSummary.contains("ssh"));
+        QCOMPARE(index.files.value("Nodes/Edge.xml").elements.first().portSummary.size(),2);
+        QVERIFY(!hub.elements.at(3).plugin.isEmpty());
+        QCOMPARE(hub.issues.size(),2);
+        const auto ext = index.files.value("ExtensionInfo.xml");
+        QVERIFY(!ext.elements.at(3).plugin.isEmpty());
+        QCOMPARE(ext.elements.last().links.value("edge"),"Nodes/Edge.xml");
+        QVERIFY(!index.files.value("Missions/Start.xml").elements.at(1).plugin.isEmpty());
+        const auto actions = index.files.value("Boot.xml");
+        QCOMPARE(actions.elements.at(2).delay,0.);
+        QCOMPARE(actions.elements.at(4).contentField,"Body");
+        QCOMPARE(actions.elements.at(4).text,"Hello");
+        QCOMPARE(actions.elements.last().delay,4.);
+        Simulation sim;
+        sim.reset(index);
+        QVERIFY(sim.shown.contains("hub") && sim.shown.contains("edge"));
+        QVERIFY(sim.flags.contains("boot"));
+        QCOMPARE(sim.pending.size(),1);
+        sim.reset(index,true);
+        QVERIFY(!sim.flags.contains("boot") && sim.pending.isEmpty());
+        const auto release = Publication::prepare(src.path(),out.path(),true);
+        QVERIFY(release.error.isEmpty());
+        QVERIFY(release.warnings.join('\n').contains("DelayHost"));
+        QVERIFY(release.warnings.join('\n').contains("Enabled"));
+        QVERIFY(!release.warnings.join('\n').contains("Language"));
+        const auto base = VanillaAdapter::scan(src.path(),{},index.disk,false);
+        QCOMPARE(base.files.value("Boot.xml").elements.at(2).delay,3.);
+        QVERIFY(base.files.value("Nodes/Hub.xml").elements.first().portSummary.isEmpty());
+        QVERIFY(!base.disk->definitions.tables.contains("Computer.PFPorts"));
+    }
+
     void pathfinderCatalog()
     {
         using namespace hefw;
@@ -337,7 +882,7 @@ private slots:
         auto &pf = index.disk->mods;
         QCOMPARE(pf.plugins.size(), 1);
         QCOMPARE(pf.warnings.size(), 1);
-        QCOMPARE(pf.entries.size(), 9);
+        QCOMPARE(pf.entries.size(), 15);
         QStringList commands;
         for (const auto &entry : pf.entries)
             if (entry.kind == "Command")
@@ -347,7 +892,7 @@ private slots:
         QVERIFY(pf.choices("actions").contains("SignalAlias Name=\"\""));
         QVERIFY(pf.choices("actions").contains("SendSignal Name=\"\""));
         QCOMPARE(pf.choices("ConditionalActions"), QStringList{"WaitForSignal"});
-        QVERIFY(pf.choices("Computer").contains("Inbox"));
+        QVERIFY(pf.choices("Computer").contains("Inbox Enabled=\"\" Mode=\"\""));
         QVERIFY(pf.choices("Computer").contains("SignalPort"));
         QCOMPARE(pf.choices("goals"), QStringList{"goal type=\"CheckSignal\""});
         QVERIFY(index.files.value("Boot.xml").issues.isEmpty());
@@ -369,7 +914,7 @@ private slots:
         window.openProject(project.file);
         auto *tabs = window.findChild<FileTabs *>();
         auto *calls = window.findChild<CallsPanel *>();
-        QTRY_VERIFY(tabs->index().disk && tabs->index().disk->mods.entries.size() == 9);
+        QTRY_VERIFY(tabs->index().disk && tabs->index().disk->mods.entries.size() == 15);
         calls->selectElement({"Boot.xml",2}, true);
         auto *grid = calls->properties();
         auto fields = grid->findItems("Name", Qt::MatchExactly);
@@ -408,7 +953,7 @@ private slots:
         QTRY_VERIFY(tabs->index().disk && !tabs->index().disk->pathfinder);
         QVERIFY(!Project::open(project.file).pathfinder);
         toggle->trigger();
-        QTRY_VERIFY(tabs->index().disk && tabs->index().disk->mods.entries.size() == 9);
+        QTRY_VERIFY(tabs->index().disk && tabs->index().disk->mods.entries.size() == 15);
         QVERIFY(Project::open(project.file).pathfinder);
         QVERIFY(QFile::remove(dll));
         emit tabs->diskChanged();
@@ -421,6 +966,14 @@ private slots:
             qInfo() << "PF sample" << mods.plugins.size() << mods.entries.size() << mods.warnings
                     << mods.choices("actions").size() << mods.choices("ConditionalActions").size()
                     << mods.choices("Computer").size() << real.files.size();
+            const auto &defs = real.disk->definitions;
+            int recognized = 0;
+            for (const auto &entry : mods.entries) {
+                if (entry.table != "actions" && entry.table != "ConditionalActions") continue;
+                QVERIFY(defs.tables.value(entry.table).contains(entry.tag));
+                ++recognized;
+            }
+            qInfo() << "M8.1 sample registered actions and conditions" << recognized;
             int computers=0, scripts=0, factions=0, linked=0, custom=0;
             for (const auto &doc : std::as_const(real.files)) {
                 computers += doc.kind == ResourceKind::Computer;
@@ -451,6 +1004,110 @@ private slots:
                 qInfo() << "Verified real plugin XML metadata for faction and computer";
             }
         }
+    }
+
+    void xmlAssistance()
+    {
+        using namespace hefw;
+        QTemporaryDir dir;
+        QVERIFY(Project::create(dir.path(),true).error.isEmpty());
+        QVERIFY(QDir(dir.path()).mkpath("Plugins"));
+        QVERIFY(QDir(dir.path()).mkpath(".hefw/definitions"));
+        QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/PfFixture.dll",dir.filePath("Plugins/Fixture.dll")));
+        auto write = [&](QString path,QByteArray data) {
+            QFile f(dir.filePath(path));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write(data),data.size());
+        };
+        write(".hefw/definitions/custom.json",R"({"table":"actions","entries":[{"tag":"SendSignal","attributes":{"Dest":"computer","Mode":"enum:fast|slow"},"required":["Dest"]}]})");
+        write(".hefw/definitions/extra.xml",R"(<definitions table="actions"><entry tag="CustomNotify"><attribute name="Enabled" type="bool"/></entry></definitions>)");
+        write("Nodes/主机.xml","<Computer id='MainPC'/>");
+        write("Boot.xml","<ConditionalActions><!-- 中文😀 --><WaitForSignal><SendSignal Dest='MainPC'/><ShowNode TargetComp='MainPC'/></WaitForSignal></ConditionalActions>");
+        write("Edit.xml","<ConditionalActions><!-- 中文😀 --><Instantly><SendS/></Instantly></ConditionalActions>");
+        const auto index = VanillaAdapter::scan(dir.path(),{},{},true);
+        const auto &defs = index.disk->definitions;
+        QVERIFY2(defs.warnings.isEmpty(),qPrintable(defs.warnings.join('\n')));
+        auto choices = [&](QString text){return XmlCursor::read(text,text.size()).candidates(index);};
+        QVERIFY(choices("<ConditionalActions><Instantly><CustomNotify Enabled='").contains("true"));
+        QVERIFY(choices("<ConditionalActions><Instantly><ShowNode ").contains("TargetComp"));
+        QVERIFY(choices("<ConditionalActions><Instantly><LoadMission ").contains("Delay"));
+        QVERIFY(choices("<ConditionalActions><").contains("WaitForSignal"));
+        QVERIFY(choices("<ConditionalActions><").contains("DoesNotHaveFlags"));
+        QVERIFY(!choices("<ConditionalActions><").contains("SendSignal"));
+        QVERIFY(choices("<ConditionalActions><WaitForSignal><Se").contains("SendSignal"));
+        QVERIFY(choices("<ConditionalActions><Instantly><SendSignal ").contains("Name"));
+        QVERIFY(!choices("<ConditionalActions><Instantly><SendSignal Name='a>b' ").contains("Name"));
+        QCOMPARE(choices("<ConditionalActions><Instantly><SendSignal Mode='s"),QStringList{"slow"});
+        QCOMPARE(choices("<ConditionalActions><Instantly><SendSignal Dest='Ma"),QStringList{"MainPC"});
+        QVERIFY(choices("<Computer><").contains("Inbox"));
+        QCOMPARE(choices("<Computer><Inbox Enabled='f"),QStringList{"false"});
+        QCOMPARE(choices("<Computer><Inbox Mode='Q"),QStringList{"Quiet"});
+        QVERIFY(choices("<Computer><").contains("PFPorts"));
+        QVERIFY(choices("<Computer><Si").contains("SignalPort"));
+        QVERIFY(choices("<mission><goals><goal type='").contains("CheckSignal"));
+        QVERIFY(choices("<ExtensionInfo><StartingActions>Bo").contains("Boot.xml"));
+        QVERIFY(choices("<mission><missionEnd>loadConditionalActions:Bo").contains("loadConditionalActions:Boot.xml"));
+        QVERIFY(choices("<mission activeCheck='").contains("true"));
+        QVERIFY(choices("<Computer><!-- <").isEmpty());
+        QVERIFY(choices("<Computer><![CDATA[<").isEmpty());
+        QCOMPARE(choices("<mission><goals></"),QStringList{"goals"});
+        auto vanilla = VanillaAdapter::scan(dir.path(),{});
+        QVERIFY(!vanilla.disk->definitions.tables.value("Computer").contains("PFPorts"));
+        QVERIFY(!vanilla.disk->definitions.get("actions","ShowNode").attributes.contains("TargetComp"));
+        QVERIFY(vanilla.disk->definitions.get("actions","ShowNode").attributes.contains("Target"));
+        QVERIFY(!vanilla.disk->definitions.get("actions","LoadMission").attributes.contains("Delay"));
+        QVERIFY(!vanilla.disk->definitions.tables.value("actions").contains("SignalAlias"));
+        QVERIFY(defs.tables.value("Mod · Command").contains("direct"));
+        QVERIFY(!defs.tables.value("actions").contains("direct"));
+
+        FileTabs tabs(new MapView,{});
+        tabs.resize(900,460);
+        tabs.setProjectRoot(dir.path(),true);
+        tabs.show();
+        tabs.openFile(dir.filePath("Boot.xml"));
+        tabs.setGameIndex(index);
+        auto *edit = tabs.findChild<ScintillaEditor *>();
+        QVERIFY(edit);
+        auto at = edit->utf8().indexOf("MainPC")+2;
+        edit->selectRange(at,at);
+        QTest::keyClick(edit,Qt::Key_F12);
+        auto *stack = tabs.findChild<QStackedWidget *>();
+        QVERIFY(stack->currentWidget()->property("filePath").toString().endsWith("主机.xml"));
+        auto *node = qobject_cast<ScintillaEditor *>(stack->currentWidget());
+        QVERIFY(node);
+        node->selectRange(16,16);
+        QTest::keyClick(node,Qt::Key_F12,Qt::ShiftModifier);
+        auto *refs = tabs.findChild<QDialog *>("xmlReferences");
+        QVERIFY(refs);
+        auto *list = refs->findChild<QTreeWidget *>();
+        QCOMPARE(list->topLevelItemCount(),2);
+        emit list->itemActivated(list->topLevelItem(0),0);
+        QCOMPARE(stack->currentWidget(),edit);
+        edit->selectRange(edit->utf8().indexOf("SendSignal")+1,edit->utf8().indexOf("SendSignal")+1);
+        QTest::keyClick(edit,Qt::Key_F12);
+        auto *lib = tabs.findChild<QDialog *>("definitionLibrary");
+        QVERIFY(lib);
+        QCOMPARE(lib->findChild<QTreeWidget *>()->currentItem()->text(0),"SendSignal");
+        lib->close();
+
+        tabs.openFile(dir.filePath("Edit.xml"));
+        auto *input = qobject_cast<ScintillaEditor *>(stack->currentWidget());
+        QVERIFY(input);
+        QCoreApplication::processEvents();
+        int caret = input->utf8().indexOf("/>");
+        input->selectRange(caret,caret);
+        QTest::keyClick(input,Qt::Key_Space,Qt::ControlModifier);
+        QVERIFY(input->send(SCI_AUTOCACTIVE));
+        input->send(SCI_AUTOCCOMPLETE);
+        QVERIFY2(input->utf8().contains("<SendSignal/>"),input->utf8().constData());
+        QTest::keyClick(input,Qt::Key_Space);
+        QVERIFY(input->send(SCI_AUTOCACTIVE));
+        input->sends(SCI_AUTOCSELECT,0,"Dest");
+        QTest::keyClick(input,Qt::Key_Return);
+        QVERIFY2(input->utf8().contains("Dest=\"\""),input->utf8().constData());
+        QTRY_VERIFY_WITH_TIMEOUT(input->send(SCI_AUTOCACTIVE),500);
+        input->send(SCI_AUTOCCOMPLETE);
+        QVERIFY2(input->utf8().contains("<SendSignal Dest=\"MainPC\"/>"),input->utf8().constData());
     }
 
     void previewSimulation()
@@ -1044,7 +1701,8 @@ private slots:
         window.openProject(project.file);
         auto *tree = window.findChild<QTreeView *>("projectTree");
         QVERIFY(tree);
-        QTRY_COMPARE(tree->model()->rowCount(tree->rootIndex()), 4);
+        QTRY_VERIFY(QFileInfo::exists(root.filePath(".hefw/identities.json")));
+        QTRY_COMPARE(tree->model()->rowCount(tree->rootIndex()), 5);
         auto *model = qobject_cast<QFileSystemModel *>(tree->model());
         QVERIFY(model && model->isReadOnly());
         QCOMPARE(model->filePath(tree->rootIndex()), root.path());
@@ -1077,7 +1735,8 @@ private slots:
         auto *secondModel = qobject_cast<QFileSystemModel *>(tree->model());
         QVERIFY(secondModel && secondModel != model);
         QCOMPARE(secondModel->filePath(tree->rootIndex()), secondDir);
-        QTRY_COMPARE(secondModel->rowCount(tree->rootIndex()), 4);
+        QTRY_VERIFY(QFileInfo::exists(secondDir + "/.hefw/identities.json"));
+        QTRY_COMPARE(secondModel->rowCount(tree->rootIndex()), 5);
         auto *close = window.findChild<QAction *>("closeProject");
         QVERIFY(close);
         close->trigger();
@@ -1113,6 +1772,68 @@ private slots:
         }
     }
 
+    void workspaceSizing()
+    {
+        using namespace hefw;
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("layout.ini"),QSettings::IniFormat);
+        MainWindow window(settings);
+        window.show();
+        auto *tabs = window.findChild<FileTabs *>();
+        auto *project = window.findChild<QDockWidget *>("project");
+        auto *details = window.findChild<QDockWidget *>("inspector");
+        auto *state = window.findChild<QDockWidget *>("state");
+        auto *output = window.findChild<QDockWidget *>("output");
+        auto *start = window.findChild<QPushButton *>("startOpen");
+        QTRY_VERIFY(start && start->isVisible());
+        start->setFocus();
+        QTest::keyClick(start,Qt::Key_Tab);
+        QCOMPARE(window.focusWidget(),window.findChild<QPushButton *>("startCreate"));
+        const auto path = dir.filePath(QString(76,'L') + "测试长文件名_StartupActions.xml");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("<ConditionalActions><Instantly/></ConditionalActions>");
+        file.close();
+        window.openFile(path);
+        auto *editor = tabs->findChild<ScintillaEditor *>();
+        QVERIFY(editor && !start->isVisible());
+        QVERIFY(editor->replaceRange(0,0,"<!-- test -->\n"));
+        editor->selectRange(5,9);
+        auto *location = window.findChild<QLabel *>("location");
+        QVERIFY(location->toolTip().contains("StartupActions.xml"));
+        for (int w : {1200,980,979,780,779,640,1440}) {
+            window.resize(w,w==640 ? 440 : 760);
+            QTest::qWait(45);
+            QCOMPARE(window.width(),w);
+            QCOMPARE(project->isVisible(),w>=980);
+            QCOMPARE(details->isVisible(),w>=780);
+            QCOMPARE(state->isVisible(),w>=780);
+            QCOMPARE(output->isVisible(),w!=640);
+            QVERIFY(tabs->width()>=400);
+            QCOMPARE(editor->send(SCI_GETSELECTIONSTART),5);
+            QCOMPARE(editor->send(SCI_GETSELECTIONEND),9);
+            QVERIFY(editor->isModified() && editor->isVisible());
+            if (qEnvironmentVariableIsSet("HEFW_SCREENSHOT") && (w==640 || w==980 || w==1440))
+                QVERIFY(window.grab().save(QString("layout-%1.png").arg(w)));
+        }
+        output->hide();
+        window.resize(720,480);
+        QTRY_VERIFY(!details->isVisible());
+        details->toggleViewAction()->trigger();
+        QTRY_VERIFY(details->isVisible());
+        window.resize(1280,800);
+        QTRY_VERIFY(project->isVisible());
+        QVERIFY(!output->isVisible());
+        window.findChild<QAction *>("resetLayout")->trigger();
+        QTRY_VERIFY(output->isVisible());
+        tabs->setSplit(true);
+        auto *split = tabs->findChild<QSplitter *>();
+        split->setSizes({210,420});
+        QCoreApplication::processEvents();
+        QVERIFY(split->sizes().at(0)>0 && split->sizes().at(1)>split->sizes().at(0));
+        QCOMPARE(editor->send(SCI_GETSELECTIONEND),9);
+    }
+
     void controls()
     {
         QTemporaryDir dir;
@@ -1125,6 +1846,9 @@ private slots:
             QVERIFY(window.grab().save("window.png"));
         auto *output = window.findChild<QDockWidget *>("output");
         QVERIFY(output);
+        QVERIFY(output->isHidden());
+        output->toggleViewAction()->trigger();
+        QTRY_VERIFY(output->isVisible());
         auto *strip = output->titleBarWidget()->findChild<QTabBar *>();
         auto *tabs = qobject_cast<QTabWidget *>(output->widget());
         QVERIFY(strip && tabs);
@@ -1143,10 +1867,15 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const auto path = dir.filePath("workspace.ini");
+        const auto projectRoot = dir.filePath("Project");
+        QVERIFY(QDir().mkpath(projectRoot));
+        const auto source = hefw::Project::create(projectRoot);
+        QVERIFY(source.error.isEmpty());
         {
             QSettings settings(path, QSettings::IniFormat);
             hefw::MainWindow window(settings);
             window.show();
+            window.openProject(source.file);
             QCOMPARE(window.findChildren<QDockWidget *>().size(), 4);
             auto *project = window.findChild<QDockWidget *>("project");
             auto *output = window.findChild<QDockWidget *>("output");
@@ -1164,6 +1893,7 @@ private slots:
         auto *project = window.findChild<QDockWidget *>("project");
         auto *output = window.findChild<QDockWidget *>("output");
         QVERIFY(project && output);
+        window.openProject(source.file);
         QVERIFY(project->isFloating());
         QVERIFY(output->isHidden());
         auto *reset = window.findChild<QAction *>("resetLayout");

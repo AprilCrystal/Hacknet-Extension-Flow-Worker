@@ -48,9 +48,13 @@ GamePanel::GamePanel(FileTabs *tabs) : m_tabs(tabs)
         }
         const auto result = m_job.result();
         m_index = result.index;
+        m_tabs->identities = result.identities;
+        auto error = m_tabs->identities.publish(m_tabs->dirtyPaths());
+        if (!error.isEmpty()) m_index.reports.append({{},1,error,false});
         m_valid = result.valid;
         emit flowReady(result.flow);
         m_tabs->setGameIndex(m_index);
+        if (!result.identities.renamed.isEmpty()) m_tabs->remapWorkspace(result.identities.renamed);
         render();
     });
     const auto reload = [this] {
@@ -84,9 +88,11 @@ void GamePanel::scan()
     m_busy = true;
     m_started = m_revision;
     m_job.setFuture(QtConcurrent::run([root = m_root, buffers = m_tabs->buffers(), layout = m_tabs->workspace(), pf = m_tabs->pathfinder(),
-                                       disk = m_index.disk, previous = m_valid] {
+                                       refresh = !m_index.disk, previous = m_valid, identities = m_tabs->identities] {
         Result result;
-        result.index = VanillaAdapter::scan(root, buffers, disk, pf);
+        result.index = VanillaAdapter::scan(root, buffers, previous.disk, pf, refresh);
+        result.identities = identities;
+        result.identities.reconcile(result.index);
         result.valid = result.index;
         QSet<QString> stale;
         // 根标签尚未输完时，语义解析可能暂时无法判断原来的资源类型。

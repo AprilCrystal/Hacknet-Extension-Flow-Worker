@@ -1,4 +1,4 @@
-param([string]$Build = "build/portable", [string]$Name = "HEFW-M8-Windows-x64")
+param([string]$Build = "build/portable", [string]$Name = "HEFW-M10-Windows-x64")
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 if (!$env:UCRT64_ROOT) { throw "请指定 UCRT64_ROOT" }
@@ -17,7 +17,8 @@ foreach ($path in "Mono.Cecil.dll","multimedia/ffmpegmediaplugin.dll","platforms
 }
 New-Item -ItemType File -Path "$dest/portable.flag" | Out-Null
 @("[Paths]", "Prefix=.", "Plugins=.") | Set-Content "$dest/qt.conf" -Encoding ascii
-Copy-Item "ACKNOWLEDGEMENTS.md","README.md" $dest
+Copy-Item "ACKNOWLEDGEMENTS.md","README.md","LICENSE" $dest
+Copy-Item -Recurse "definitions" $dest
 Copy-Item "scripts/Portable.txt" "$dest/使用说明.txt"
 foreach ($lib in "cecil","scintilla","tree-sitter","tree-sitter-xml") {
     New-Item -ItemType Directory -Path "$dest/third_party/$lib" | Out-Null

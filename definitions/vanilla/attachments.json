@@ -1,0 +1,13 @@
+{
+  "table": "attachments",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "link",
+      "template": "link comp=\"\"",
+      "attributes": {
+        "comp": "computer"
+      }
+    }
+  ]
+}

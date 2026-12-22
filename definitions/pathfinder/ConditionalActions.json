@@ -1,0 +1,26 @@
+{
+  "table": "ConditionalActions",
+  "version": "PF",
+  "entries": [
+    {
+      "tag": "OnConnect",
+      "required": [
+        "target"
+      ]
+    },
+    {
+      "tag": "OnAdminGained",
+      "required": [
+        "target"
+      ]
+    },
+    {
+      "tag": "DoesNotHaveFlags",
+      "template": "DoesNotHaveFlags Flags=\"\"",
+      "attributes": {
+        "Flags": "text"
+      },
+      "description": "缺少指定标记时触发"
+    }
+  ]
+}

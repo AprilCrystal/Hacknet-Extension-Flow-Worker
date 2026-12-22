@@ -43,7 +43,8 @@ void diagnose(GameIndex &index)
             const auto &a = e.attributes;
             auto fail = [&](QString why){report(path,e.line,e.tag + " · " + why,true);};
             auto warn = [&](QString why){report(path,e.line,e.tag + " · " + why);};
-            if (e.delay < 0) fail("延迟不能为负数");
+            // SAAddIRCMessage.Trigger accepts signed time offsets for log timestamps.
+            if (e.delay < 0 && e.tag != "AddIRCMessage" && e.plugin.isEmpty()) fail("延迟不能为负数");
             if (e.role == Role::Script && !scriptCommands.contains(e.tag))
                 warn("未识别的 HackScript 指令");
             if (e.role == Role::Trigger && e.parent == 0 && e.tag != "Action" && !pf)
@@ -77,6 +78,8 @@ void diagnose(GameIndex &index)
             if (!index.computers.isEmpty()) {
                 for (const QString key : {"DelayHost","TargetComp","SourceComp","DestComp","target","Target","comp"}) {
                     if (!a.contains(key) || e.links.contains(key) || e.tag == "link" || e.tag == "dlink") continue;
+                    if (key == "target" && e.role == Role::Goal &&
+                        index.disk->definitions.get("goals","goal",a.value("type")).attributes.value(key) == "text") continue;
                     const auto v = a.value(key).trimmed();
                     if (v.isEmpty() || v.startsWith('#') || v.startsWith('[') || v.contains('.') ||
                         v.toLower() == "playercomp" || v.toLower() == "player" || v == "NONE") continue;

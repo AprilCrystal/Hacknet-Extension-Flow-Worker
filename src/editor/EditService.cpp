@@ -150,7 +150,8 @@ Change EditService::connectTo(ElementRef source, QString target) const
             if (e->role == Role::Action) {
                 for (const auto &key : {"TargetComp", "Target", "DestComp", "SourceComp", "DelayHost"})
                     if (e->attributes.contains(key)) return field(source,key,id);
-                if (e->tag == "LaunchHackScript" || e->tag == "ShowNode") return field(source,"TargetComp",id);
+                if (e->tag == "ShowNode") return field(source,"Target",id);
+                if (e->tag == "LaunchHackScript") return field(source,"TargetComp",id);
                 return failure("请先在属性面板指定要连接的计算机字段。");
             }
         }
@@ -307,8 +308,13 @@ Change EditService::transfer(QList<ElementRef> items, ElementRef destination, in
         }
         change.replacements.insert(path, source);
     }
-    if (!deleting)
+    if (!deleting) {
         change.replacements[destination.path].replace(pos, length, content);
+        change.insertPath = destination.path;
+        change.insertStart = pos;
+        change.insertEnd = pos + content.size();
+        if (!copy) change.moving = items;
+    }
     return change;
 }
 }

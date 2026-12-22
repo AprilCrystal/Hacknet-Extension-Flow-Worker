@@ -26,11 +26,13 @@ void Simulation::record(ElementRef ref, QString text)
     history.append({ref,text.left(512),now});
 }
 
-void Simulation::reset(const GameIndex &source)
+void Simulation::reset(const GameIndex &source, bool skipStartingActions)
 {
     *this = Simulation{};
     index = source;
     QString start, actions;
+    ElementRef startup;
+    const bool pf = index.disk && index.disk->pathfinder;
     for (auto [path,doc] : std::as_const(index.files).asKeyValueRange()) {
         if (doc.elements.isEmpty()) continue;
         const auto &root = doc.elements.first();
@@ -40,13 +42,19 @@ void Simulation::reset(const GameIndex &source)
             for (const auto &e : doc.elements) {
                 if (e.parent != 0) continue;
                 if (e.tag == "StartingMission") start = e.target;
-                if (e.tag == "StartingActions") actions = e.target;
+                if (e.tag == "StartingActions") { actions = e.target; startup = {path,e.ordinal}; }
+                if (pf && e.tag == "StartingVisibleNodes")
+                    for (const auto &id : PathfinderAdapter::visibleNodes(e.text)) shown.insert(id.toCaseFolded());
                 if (e.tag == "StartingTheme") theme = e.text;
             }
         }
     }
     if (!start.isEmpty()) enter(start);
-    if (!actions.isEmpty()) load(actions);
+    if (pf && !actions.isEmpty()) {
+        drain();
+        record(startup,skipStartingActions ? "PF · 跳过读档时的 StartingActions" : "PF · 节点加载后运行 StartingActions");
+    }
+    if (!actions.isEmpty() && !(pf && skipStartingActions)) load(actions);
     drain();
 }
 

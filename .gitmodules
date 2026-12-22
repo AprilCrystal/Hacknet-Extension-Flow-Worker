@@ -1,0 +1,6 @@
+[submodule "references/HacknetPathfinderBridge"]
+	path = references/HacknetPathfinderBridge
+	url = https://github.com/AprilCrystal/HacknetPathfinderBridge.git
+[submodule "references/HacknetHotReplace"]
+	path = references/HacknetHotReplace
+	url = https://github.com/fengxu-30338/HacknetHotReplace.git

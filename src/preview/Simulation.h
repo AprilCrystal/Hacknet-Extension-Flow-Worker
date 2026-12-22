@@ -26,6 +26,20 @@ public:
     QStringList ports(const QString &id) const;
     void command(QString line);
     void scan();
+    struct Process {
+        int pid, ram;
+        double start, end;
+        QString name, node, input, data;
+        ElementRef origin;
+        enum Kind { Analyse, Memory, Links, Preview } kind;
+    };
+    struct Clue { QString node, from, path; ElementRef origin; };
+    QList<Process> processes;
+    QList<Clue> clues;
+    static constexpr int ramCapacity = 512;
+    int usedRam() const;
+    double nextTime() const;
+    bool scheduled() const { return !pending.isEmpty() || !processes.isEmpty(); }
     double now = 0;
     QString mission, faction, theme, music;
     QMap<QString,qint64> ranks;
@@ -104,6 +118,9 @@ private:
     QString left;
     double entered = 0;
     QHash<QString,QString> aliases;
+    int lastPid = 0;
+    void launch(QString program, QString argument);
+    void finishProcess(const Process &job);
     void print(QString text);
     void mount(const QString &id, const QString &path, const GameResource &doc);
     bool fileAction(ElementRef ref, const GameElement &e, const QString &target);

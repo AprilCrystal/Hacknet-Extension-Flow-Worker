@@ -1918,8 +1918,11 @@ private slots:
         put("ExtensionInfo.xml","<ExtensionInfo><Name>Demo</Name><StartingVisibleNodes>a</StartingVisibleNodes>"
             "<StartingActions>boot.xml</StartingActions></ExtensionInfo>");
         put("a.xml","<Computer id='a' name='Relay'><dlink target='b'/><ports>22, 80</ports>"
+            "<Memory><Data><Block>node:c</Block></Data></Memory><IRCDaemon name='Relay Chat'/>"
+            "<file path='bin' name='Custom.exe'>#UNKNOWN#</file>"
             "<file path='home/inbox' name='note 1.txt'>Hello &amp; &lt;tag&gt; 10.0.0.2</file>"
             "<encryptedFile path='sys' name='x'>hidden</encryptedFile></Computer>");
+        put("c.xml","<Computer id='c' ip='10.0.0.3'/>");
         put("b.xml","<Computer id='b' ip='10.0.0.2'><dlink target='a'/><file path='home' name='b.txt'>B</file></Computer>");
         put("boot.xml","<ConditionalActions><Instantly><AddAsset TargetComp='a' TargetFolderpath='log' FileName='events' FileContents='start'/>"
             "<AppendToFile TargetComp='a' TargetFolderpath='log' TargetFilename='events'>!</AppendToFile></Instantly></ConditionalActions>");
@@ -1956,6 +1959,52 @@ private slots:
         enter("cd /home/inbox");
         enter("cat note 1.txt");
         QCOMPARE(s.console.last(),text->toPlainText());
+        auto *views=page->findChild<QTabWidget *>("nodeViews");
+        QVERIFY(views);
+        QCOMPARE(page->findChild<QTreeWidget *>("nodeDaemons")->topLevelItemCount(),1);
+        page->findChild<QToolButton *>("nodeAnalyse")->click();
+        QVERIFY(host->playing());
+        host->play(false);
+        QCOMPARE(s.usedRam(),128);
+        QCOMPARE(s.processes.size(),1);
+        host->step();
+        QCOMPARE(s.usedRam(),0);
+        QCOMPARE(s.clues.size(),1);
+        QCOMPARE(s.clues.first().node,"b");
+        QVERIFY(!s.shown.contains("c"));
+        enter("MemView.exe");
+        enter("MemView.exe");
+        enter("LinkScan.exe");
+        host->play(false);
+        QCOMPARE(s.usedRam(),512);
+        QCOMPARE(s.processes.size(),2);
+        enter("kill 2");
+        QCOMPARE(s.usedRam(),256);
+        views->setCurrentIndex(2);
+        QCOMPARE(page->findChild<QTreeWidget *>("nodeProcesses")->topLevelItemCount(),1);
+        host->step();
+        QVERIFY(s.shown.contains("c"));
+        QCOMPARE(s.clues.size(),2);
+        views->setCurrentIndex(3);
+        QCOMPARE(page->findChild<QTreeWidget *>("nodeClues")->topLevelItemCount(),2);
+        views->setCurrentIndex(0);
+        enter("Custom.exe");
+        host->play(false);
+        QCOMPARE(s.processes.first().kind,Simulation::Process::Preview);
+        host->step();
+        QVERIFY(s.console.last().contains("#UNKNOWN#"));
+        enter("run Unknown.exe");
+        QVERIFY(s.processes.isEmpty());
+        enter("TraceFile.exe /sys/x");
+        QVERIFY(s.processes.isEmpty());
+        select("note 1.txt");
+        if (qEnvironmentVariableIsSet("HEFW_SCREENSHOT")) {
+            enter("MemView.exe");
+            QTest::qWait(550);
+            QVERIFY(window.grab().save("node-system.png"));
+            host->play(false);
+            host->step();
+        }
         enter("scp note 1.txt");
         QVERIFY(s.volumes["playercomp"].contains("/home/note 1.txt"));
         enter("rm note 1.txt");
@@ -1967,6 +2016,13 @@ private slots:
         host->reset();
         QVERIFY(s.volumes["a"].contains("/home/inbox/note 1.txt"));
         QVERIFY(!s.shown.contains("b") && s.console.isEmpty());
+        QVERIFY(s.clues.isEmpty() && s.processes.isEmpty());
+        host->command("connect a");
+        host->setSpeed(8);
+        host->command("MemView.exe");
+        QTRY_VERIFY(!host->playing());
+        QVERIFY(s.shown.contains("c"));
+        QCOMPARE(s.now,4.);
     }
 
     void gamePreview()

@@ -20,6 +20,7 @@ public:
     void act(std::function<void(Simulation &)> action);
     void fire(int position);
     void step();
+    void command(const QString &line);
     void reset(bool skipStartingActions = false);
     void play(bool on);
     bool playing() const { return m_timer.isActive(); }
@@ -46,6 +47,6 @@ private:
     QElapsedTimer m_clock;
     QDateTime m_began = QDateTime::currentDateTime();
     double m_speed = 1;
-    bool m_skip = false;
+    bool m_skip = false, m_autoPause = false;
 };
 }

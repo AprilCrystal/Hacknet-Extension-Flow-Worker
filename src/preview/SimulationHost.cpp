@@ -8,8 +8,10 @@ SimulationHost::SimulationHost(FileTabs *tabs) : QObject(tabs), m_tabs(tabs)
     connect(&m_timer, &QTimer::timeout, this, [this] {
         const int before = sim.revision;
         // 系统休眠或界面卡顿后不一次补上全部时间。
-        sim.advanceTo(sim.now + qMin(1000LL, m_clock.restart()) / 1000. * m_speed);
-        if (sim.stopped) play(false);
+        double next = sim.now + qMin(1000LL, m_clock.restart()) / 1000. * m_speed;
+        if (m_autoPause) next = qMin(next,sim.nextTime());
+        sim.advanceTo(next);
+        if (sim.stopped || (m_autoPause && sim.processes.isEmpty())) play(false);
         if (sim.revision != before) emit changed();
         else emit ticked();
     });
@@ -66,6 +68,17 @@ void SimulationHost::fire(int position)
     });
 }
 
+void SimulationHost::command(const QString &line)
+{
+    const auto before = sim.processes.size();
+    act([line](Simulation &s) { s.command(line); });
+    // 暂停中启动程序时只播放到最后一个程序结束，不让场景继续空跑。
+    if (!playing() && sim.processes.size() > before) {
+        play(true);
+        m_autoPause = true;
+    } else if (m_autoPause && sim.processes.isEmpty()) play(false);
+}
+
 void SimulationHost::step()
 {
     sim.advance();
@@ -74,6 +87,7 @@ void SimulationHost::step()
 
 void SimulationHost::reset(bool skipStartingActions)
 {
+    if (m_autoPause) play(false);
     m_steps.clear();
     m_skip = skipStartingActions;
     m_began = QDateTime::currentDateTime();
@@ -86,6 +100,7 @@ void SimulationHost::reset(bool skipStartingActions)
 void SimulationHost::play(bool on)
 {
     if (on == playing()) return;
+    m_autoPause = false;
     if (on && !sim.stopped) {
         m_clock.start();
         m_timer.start();

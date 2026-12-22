@@ -69,6 +69,8 @@ NetLayout NetLayout::build(const GameIndex &index)
         if (id.isEmpty()) continue;
         if (id == "playercomp") {
             out.nodes[id].name = a.value("name");
+            for (const auto &e : doc.elements)
+                if (!e.parent && (e.tag == "link" || e.tag == "dlink")) late.append({id,&e});
             continue;
         }
         NetNode node{id, path, a.value("name"), a.value("ip"), a.value("icon"), scatter(id), {}};
@@ -87,7 +89,7 @@ NetLayout NetLayout::build(const GameIndex &index)
         const auto &a = e->attributes;
         const auto to = find(a.value("target"));
         if (to.isEmpty()) continue;
-        if (e->tag == "dlink") {
+        if (e->tag == "dlink" || e->tag == "link") {
             out.nodes[id].links.append(to);
             continue;
         }

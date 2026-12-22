@@ -283,7 +283,7 @@ void PreviewPanel::modify()
 
 void PreviewPanel::paintState()
 {
-    m_next->setEnabled(!m_sim.pending.isEmpty() && !m_sim.stopped);
+    m_next->setEnabled(m_sim.scheduled() && !m_sim.stopped);
     m_complete->setEnabled(!m_sim.mission.isEmpty() && !m_sim.stopped);
     m_clock->setText(m_sim.stopped ? tr("暂停") : timeText(m_sim.now));
     m_clock->setToolTip(m_clock->text());
@@ -322,6 +322,12 @@ void PreviewPanel::paintState()
             add(channels,node + "  ·  " + QString::number(msg.size()) + tr(" 条消息"));
         for (auto [node,list] : std::as_const(m_sim.contracts).asKeyValueRange())
             add(channels,node + "  ·  " + QString::number(list.size()) + tr(" 份合约"));
+    }
+    if (!m_sim.processes.isEmpty()) {
+        auto *jobs = group(QString("RAM   %1 / %2 MB").arg(m_sim.usedRam()).arg(m_sim.ramCapacity));
+        for (const auto &job : std::as_const(m_sim.processes))
+            add(jobs,timeText(job.end)+"   "+job.name+" · "+job.node,job.origin);
+        jobs->setExpanded(true);
     }
     auto *delays = group(tr("已挂载   %1").arg(m_sim.pending.size()));
     int i=0;

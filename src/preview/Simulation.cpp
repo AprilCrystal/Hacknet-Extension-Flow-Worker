@@ -2,6 +2,7 @@
 #include "game/Text.h"
 #include <QFileInfo>
 #include <cmath>
+#include <limits>
 
 namespace hefw {
 namespace {
@@ -379,7 +380,7 @@ void Simulation::abandon()
 
 void Simulation::advanceTo(double time)
 {
-    while (!stopped && !pending.isEmpty() && pending.firstKey().first <= time) advance();
+    while (!stopped && scheduled() && nextTime() <= time) advance();
     if (stopped || time <= now) return;
     now = time;
     // 限时目标随时间达成。
@@ -510,10 +511,21 @@ void Simulation::simulate(ElementRef ref)
     drain();
 }
 
+double Simulation::nextTime() const
+{
+    double next = pending.isEmpty() ? std::numeric_limits<double>::infinity() : pending.firstKey().first;
+    for (const auto &job : processes) next = qMin(next,job.end);
+    return next;
+}
+
 void Simulation::advance()
 {
-    if (stopped || pending.isEmpty()) return;
-    now = pending.firstKey().first;
+    if (stopped || !scheduled()) return;
+    now = nextTime();
+    for (int i = 0; i < processes.size();) {
+        if (processes.at(i).end > now) { ++i; continue; }
+        finishProcess(processes.takeAt(i));
+    }
     drain();
 }
 

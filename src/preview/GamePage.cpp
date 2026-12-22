@@ -246,6 +246,14 @@ GamePage::GamePage(FileTabs *tabs, SimulationHost *host) : m_tabs(tabs), m_host(
     m_tabsBar->addTab(tr("系统"));
     m_system = new SystemPanel(tabs,host);
     m_pages->addWidget(m_system);
+    m_system->openService = [this](int ordinal) {
+        if (m_host->sim.connected.isEmpty())
+            m_host->act([](Simulation &s){ s.connectTo("playercomp"); });
+        m_tabsBar->setCurrentIndex(0);
+        const auto list = services(m_host->sim.connected);
+        for (int i=0; i<list.size(); ++i)
+            if (list.at(i).ordinal==ordinal) { m_services->setCurrentIndex(i); break; }
+    };
     auto *scan = button(tr("扫描"),"gameScan");
     actions->insertWidget(0,scan);
     connect(scan,&QToolButton::clicked,this,[this] {
@@ -308,7 +316,7 @@ GamePage::GamePage(FileTabs *tabs, SimulationHost *host) : m_tabs(tabs), m_host(
     connect(host, &SimulationHost::ticked, this, [this] {
         m_clock->setText(clock(m_host->sim.now));
         if (m_host->sim.sorting == "chaos") m_map->update();
-        if (!m_host->sim.pending.isEmpty()) m_next->setText(tr("%1 个动作等待中，下一个在 %2 秒后").arg(m_host->sim.pending.size()).arg(qMax(0., m_host->sim.pending.firstKey().first - m_host->sim.now), 0, 'f', 1));
+        if (m_host->sim.scheduled()) m_next->setText(tr("%1 个事件等待中，下一个在 %2 秒后").arg(m_host->sim.pending.size()+m_host->sim.processes.size()).arg(qMax(0.,m_host->sim.nextTime()-m_host->sim.now),0,'f',1));
     });
     m_map->rebuild(m_tabs->projectRoot());
     refresh();
@@ -417,11 +425,11 @@ void GamePage::refresh()
         m_chatKey.clear();
     }
     m_clock->setText(clock(sim.now));
-    m_step->setEnabled(!sim.pending.isEmpty() && !sim.stopped);
+    m_step->setEnabled(sim.scheduled() && !sim.stopped);
     m_play->setEnabled(sim.index.disk && !sim.stopped);
     m_play->setText(m_host->playing() ? tr("暂停") : tr("播放"));
-    m_next->setText(!sim.index.disk ? tr("未打开项目") : sim.stopped && !sim.history.isEmpty() ? sim.history.last().message : sim.pending.isEmpty() ? tr("没有等待中的延迟动作")
-        : tr("%1 个动作等待中，下一个在 %2 秒后").arg(sim.pending.size()).arg(qMax(0., sim.pending.firstKey().first - sim.now), 0, 'f', 1));
+    m_next->setText(!sim.index.disk ? tr("未打开项目") : sim.stopped && !sim.history.isEmpty() ? sim.history.last().message : !sim.scheduled() ? tr("没有等待中的延迟动作")
+        : tr("%1 个事件等待中，下一个在 %2 秒后").arg(sim.pending.size()+sim.processes.size()).arg(qMax(0.,sim.nextTime()-sim.now),0,'f',1));
     if (m_logged != sim.revision) {
         m_logged = sim.revision;
         m_log->clear();
@@ -466,7 +474,7 @@ QList<GamePage::Service> GamePage::services(const QString &id) const
     const auto doc = sim.index.files.constFind(sim.index.computers.value(id));
     if (doc != sim.index.files.cend())
         for (const auto &e : doc->elements)
-            if (e.parent == 0 && (names.contains(e.tag) || e.role == Role::Daemon || e.tag.endsWith("Daemon") || e.tag.endsWith("Server"))) {
+            if (e.parent == 0 && (names.contains(e.tag) || e.tag == "PorthackHeart" || e.role == Role::Daemon || e.tag.endsWith("Daemon") || e.tag.endsWith("Server"))) {
                 const auto name = gameText(e.attributes.value(names.value(e.tag)));
                 out.append({e.tag, name.isEmpty() ? e.tag : name, e.ordinal});
             }

@@ -42,6 +42,8 @@ struct FlowNode
     double delay = 0, base = 0;
     // 文件内容已在此节点下展开。跳转到任务或阵营的文件节点不展开。
     bool expanded = false;
+    // 从 ShowChapterTitle 推断，仅用于导航，不写入 Phase。
+    QString chapter;
 };
 
 // 触发条件的一句话描述。extra 返回附加要求。
@@ -94,7 +96,6 @@ struct FlowCache
     {
         // raw 为展开结果，ready 为分组和排列后的结果。
         FlowSection raw, ready;
-        QList<QString> loads;
         QHash<QString, GameResource> uses;
         bool finish = false;
     };

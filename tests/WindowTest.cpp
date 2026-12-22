@@ -279,8 +279,6 @@ private slots:
     {
         using namespace hefw;
         QTemporaryDir dir;
-        const auto project = Project::create(dir.path());
-        QVERIFY(project.error.isEmpty());
         auto put = [&](QString path,QByteArray bytes) {
             QFile f(dir.filePath(path));
             QVERIFY(QDir().mkpath(QFileInfo(f).absolutePath()));
@@ -304,6 +302,8 @@ private slots:
         MainWindow window(settings);
         window.resize(1200,800);
         window.show();
+        const auto project = Project::importExtension(dir.path());
+        QVERIFY2(project.error.isEmpty(), qPrintable(project.error));
         window.openProject(project.file);
         auto *tabs = window.findChild<FileTabs *>();
         auto *map = tabs->activeMap();
@@ -608,11 +608,25 @@ private slots:
         QVERIFY(QFileInfo::exists(dir.filePath("report.txt")));
     }
 
+    static void watchUnexpectedDialogs(QTimer &timer)
+    {
+        QObject::connect(&timer, &QTimer::timeout, [] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box) return;
+            const auto message = box->windowTitle() + ": " + box->text();
+            box->reject();
+            QFAIL(qPrintable(message));
+        });
+        timer.start(250);
+    }
+
     void deleteResources()
     {
+        QTimer watchdog;
+        watchUnexpectedDialogs(watchdog);
         using namespace hefw;
         QTemporaryDir dir;
-        // 回收站放在同一个临时目录中，不碰用户的回收站。
+        // 使用 XDG 的平台把回收站放在同一个临时目录中。
         const auto old = qgetenv("XDG_DATA_HOME");
         qputenv("XDG_DATA_HOME",QFile::encodeName(dir.filePath("trash")));
         const auto restore = qScopeGuard([&] { old.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME",old); });
@@ -699,7 +713,7 @@ private slots:
         QTRY_VERIFY(tabs->index().files.contains("Missions/Two.xml"));
 
         // 入口文件和项目数据不能删除。文件夹整体删除，可以还原。
-        for (const auto &bad : {"ExtensionInfo.xml",".hefw/identities.json","../ui.ini",""})
+        for (const auto &bad : {"ExtensionInfo.xml",".hefw/identities.json","../ui.ini","Missions/../ExtensionInfo.xml",".hefw/trash",""})
             QVERIFY(!tabs->deleteResource(bad,{}).isEmpty());
         QVERIFY(tabs->deleteResource("Missions",EditService(tabs->index()).removals("Missions")).isEmpty());
         QVERIFY(!QFileInfo::exists(dir.filePath("game/Missions")));
@@ -994,7 +1008,6 @@ private slots:
     {
         using namespace hefw;
         QTemporaryDir dir;
-        const auto project = Project::create(dir.path());
         auto put = [&](QString path,QByteArray bytes) {
             QFile f(dir.filePath(path));
             QVERIFY(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
@@ -1009,6 +1022,8 @@ private slots:
         MainWindow window(settings);
         window.resize(1500,900);
         window.show();
+        const auto project = Project::importExtension(dir.path());
+        QVERIFY2(project.error.isEmpty(), qPrintable(project.error));
         window.openProject(project.file);
         auto *tabs = window.findChild<FileTabs *>();
         auto *map = tabs->activeMap();
@@ -1104,7 +1119,6 @@ private slots:
     {
         using namespace hefw;
         QTemporaryDir dir;
-        const auto project = Project::create(dir.path());
         auto put = [&](QString path,QByteArray bytes) {
             QFile f(dir.filePath(path));
             QVERIFY(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
@@ -1118,6 +1132,8 @@ private slots:
         MainWindow window(settings);
         window.resize(1300,800);
         window.show();
+        const auto project = Project::importExtension(dir.path());
+        QVERIFY2(project.error.isEmpty(), qPrintable(project.error));
         window.openProject(project.file);
         auto *tabs = window.findChild<FileTabs *>();
         auto *map = tabs->activeMap();
@@ -1323,7 +1339,7 @@ private slots:
         const auto entries = QJsonDocument::fromJson(file.readAll()).object();
         static const QRegularExpression han("[\\x{4e00}-\\x{9fff}]"), place("%\\d"),
             literal(R"(\"((?:[^\"\\\n]|\\.)*)\")"),
-            call(R"((?:\b(?:tr|failure)|QT_TRANSLATE_NOOP|translate)\(\s*(?:\"[A-Za-z]*\",\s*)?((?:\"(?:[^\"\\\n]|\\.)*\"\s*)+))");
+            call(R"((?:\b(?:tr|failure)|QT_TRANSLATE_NOOP|translate)\(\s*(?:\"[\w:]*\",\s*)?((?:\"(?:[^\"\\\n]|\\.)*\"\s*)+))");
         auto places = [](const QString &text) {
             QStringList out;
             for (const auto &m : place.globalMatch(text)) out << m.captured();
@@ -1637,6 +1653,8 @@ private slots:
 
     void flowCreate()
     {
+        QTimer watchdog;
+        watchUnexpectedDialogs(watchdog);
         using namespace hefw;
         QTemporaryDir dir;
         const auto project = Project::create(dir.path());
@@ -2407,7 +2425,6 @@ private slots:
     {
         using namespace hefw;
         QTemporaryDir dir;
-        const auto project = Project::create(dir.path());
         auto put = [&](QString path,QByteArray bytes) {
             QFile f(dir.filePath(path));
             QVERIFY(QDir().mkpath(QFileInfo(f).absolutePath()));
@@ -2422,6 +2439,8 @@ private slots:
         QSettings settings(dir.filePath("ui.ini"),QSettings::IniFormat);
         MainWindow window(settings);
         window.show();
+        const auto project = Project::importExtension(dir.path());
+        QVERIFY2(project.error.isEmpty(), qPrintable(project.error));
         window.openProject(project.file);
         auto *tabs = window.findChild<FileTabs *>();
         auto *map = tabs->activeMap();
@@ -2839,6 +2858,134 @@ private slots:
         QCOMPARE(ProjectGuard::merge("a\nb","x\na\nb","a\nb\ny"),"x\na\nb\ny");
     }
 
+    void missionHubGraph()
+    {
+        using namespace hefw;
+        QTemporaryDir dir;
+        auto write = [&](QString path, QByteArray data) {
+            QVERIFY(QDir(dir.path()).mkpath(QFileInfo(path).path()));
+            QFile file(dir.filePath(path));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(data), data.size());
+        };
+        write("ExtensionInfo.xml", "<ExtensionInfo><Name>Test</Name><StartingActions>start.xml</StartingActions></ExtensionInfo>");
+        write("start.xml", R"(<ConditionalActions><Instantly>
+            <AddMissionToHubServer MissionFilepath="a.xml" TargetComp="DHS"/>
+            <RemoveMissionFromHubServer MissionFilepath="hidden.xml" TargetComp="DHS"/>
+            </Instantly></ConditionalActions>)");
+        write("A.xml", "<mission><missionEnd>loadConditionalActions:unlock.xml</missionEnd></mission>");
+        write("unlock.xml", R"(<ConditionalActions><Instantly>
+            <ShowChapterTitle ChapterTitle="MISSION COMPLETE"/>
+            <ShowChapterTitle ChapterTitle="Chapter 3" ChapterSubTitle="Hub"/>
+            <RunFunction FunctionName="setHubServer:board"/>
+            <AddConditionalActions Filepath="relay.xml"/>
+            </Instantly></ConditionalActions>)");
+        write("relay.xml", R"(<ConditionalActions><Instantly>
+            <AddConditionalActions Filepath="unlock.xml"/>
+            <RunFunction FunctionName="addFlags:first, second"/>
+            </Instantly></ConditionalActions>)");
+        write("node.xml", R"(<Computer id="Board"><missionHubServer missionFolderPath="jobs/"/></Computer>)");
+        write("Jobs/B.xml", R"(<mission><posting reqs="first,second"/><nextMission>C.xml</nextMission></mission>)");
+        write("Jobs/Open.xml", "<mission/>");
+        write("Jobs/Sub/hidden.xml", "<mission/>");
+        write("hidden.xml", "<mission/>");
+        write("C.xml", "<mission><missionEnd>addFlags:final</missionEnd></mission>");
+        write("Jobs/D.xml", R"(<mission><posting reqs="final"/></mission>)");
+        write("cycle.xml", "<mission><nextMission>cycle.xml</nextMission></mission>");
+        auto incoming = [](const FlowLayout &flow, QString target) {
+            QStringList paths;
+            for (const auto &edge : flow.routes)
+                if (flow.sections.at(edge.to).path == target) paths << flow.sections.at(edge.from).path;
+            return paths;
+        };
+        FlowCache cache;
+        const auto index = VanillaAdapter::scan(dir.path(), {});
+        const auto flow = FlowLayout::build(index, {}, &cache);
+        QCOMPARE(flow.sections.size(), 9);
+        QCOMPARE(incoming(flow,"A.xml"), QStringList{"ExtensionInfo.xml"});
+        QCOMPARE(incoming(flow,"Jobs/B.xml"), QStringList{"A.xml"});
+        QCOMPARE(incoming(flow,"Jobs/Open.xml"), QStringList{"A.xml"});
+        QCOMPARE(incoming(flow,"Jobs/D.xml"), QStringList{"C.xml"});
+        QVERIFY(incoming(flow,"hidden.xml").isEmpty());
+        for (const auto &s : flow.sections)
+            if (s.path == "hidden.xml" || s.path == "cycle.xml")
+                QVERIFY(s.nodes.first().detail.contains("未接入入口"));
+        QVERIFY(incoming(flow,"Jobs/Sub/hidden.xml").isEmpty());
+        QCOMPARE(incoming(flow,"cycle.xml"), QStringList{"cycle.xml"});
+        const auto edit = VanillaAdapter::scan(dir.path(), {{"c.xml","<mission/>"}}, index.disk, false, false, {}, &index);
+        const auto updated = FlowLayout::build(edit, {}, &cache);
+        QCOMPARE(incoming(updated,"Jobs/D.xml"), QStringList{"A.xml"});
+        for (const auto &s : updated.sections)
+            if (s.path == "Jobs/D.xml") {
+                QCOMPARE(s.nodes.first().chapter, "Chapter 3");
+                QVERIFY(s.nodes.first().tooltip.contains("setHubServer"));
+                QVERIFY(!s.nodes.first().tooltip.contains("addFlags:final"));
+            }
+    }
+
+    void overlappingSample()
+    {
+        using namespace hefw;
+        const auto root = qEnvironmentVariable("HEFW_OVERLAPPING_SAMPLE");
+        if (root.isEmpty()) return;
+        const auto index = VanillaAdapter::scan(root, {}, {}, true);
+        const auto flow = FlowLayout::build(index);
+        QMap<QString,QStringList> parents;
+        QSet<QString> missions, reached;
+        QMap<QString,int> chapters;
+        for (auto [path, doc] : index.files.asKeyValueRange())
+            if (doc.kind == ResourceKind::Mission) missions.insert(path);
+        for (const auto &e : flow.routes)
+            parents[flow.sections.at(e.to).path] << flow.sections.at(e.from).path;
+        for (const auto &s : flow.sections) {
+            if (!missions.contains(s.path)) continue;
+            ++chapters[s.nodes.first().chapter];
+            QStringList todo{s.path};
+            QSet<QString> seen;
+            while (!todo.isEmpty()) {
+                const auto path = todo.takeLast();
+                if (seen.contains(path)) continue;
+                seen.insert(path);
+                todo.append(parents.value(path));
+            }
+            if (seen.contains("ExtensionInfo.xml")) reached.insert(s.path);
+            qInfo().noquote() << s.path << "<-" << parents.value(s.path).join(", ");
+        }
+        qInfo() << "Missions" << missions.size() << "reachable" << reached.size() << "disconnected" << missions - reached;
+        qInfo() << "Chapters" << chapters;
+        QCOMPARE(missions.size(), 87);
+        QCOMPARE(chapters.size(), 6);
+        for (int i = 1; i <= 6; ++i) QVERIFY(chapters.contains(QString("CHAPTER %1").arg(i)));
+        QCOMPARE(flow.sections.size(), 88);
+        QCOMPARE(reached, missions);
+        MapView map;
+        map.resize(1200,800);
+        map.setFlow(flow);
+        for (const auto &mission : missions) QVERIFY2(map.containsSection(mission), qPrintable(mission));
+        if (qEnvironmentVariableIsSet("HEFW_SCREENSHOT")) {
+            map.resize(540,830);
+            map.show();
+            map.zoom(65);
+            for (auto *item : map.scene()->items()) {
+                if (item->data(0).toString() != "Missions/2/1.xml" || item->data(1).toInt() != int(FlowKind::Branch)) continue;
+                map.centerOn(item->pos() + QPointF(285,140));
+                QTest::qWait(60);
+                QVERIFY(map.viewport()->grab().save("mission-branches.png"));
+                QTest::mouseMove(map.viewport(),map.mapFromScene(item->pos()+QPointF(-18,22)));
+                QTest::qWait(60);
+                QVERIFY(map.viewport()->grab().save("mission-trace.png"));
+                break;
+            }
+        }
+        map.focusNode("Missions/Hub/Mission10.xml", 0);
+        QVERIFY(!map.scene()->selectedItems().isEmpty());
+        QCOMPARE(parents.value("Missions/1/1.xml"), QStringList{"ExtensionInfo.xml"});
+        QCOMPARE(parents.value("Missions/2/1.xml"), QStringList{"Missions/1/1.xml"});
+        QCOMPARE(parents.value("Missions/Hub/Mission1.xml"), QStringList{"Missions/Mission1/Mission4.xml"});
+        QCOMPARE(parents.value("Missions/Hub/Mission10.xml"), QStringList{"Missions/MissionFinish/MissionF6.xml"});
+        QVERIFY(parents.value("Missions/4/Mission42.xml").contains("Missions/Hub/Mission10.xml"));
+    }
+
     void flowLayout()
     {
         using namespace hefw;
@@ -2892,6 +3039,49 @@ private slots:
         QCOMPARE(flow.sections.last().nodes.first().kind, FlowKind::Branch);
         QVERIFY(flow.routes.last().loop);
         QVERIFY(flow.routes.at(2).branch);
+    }
+
+    void branchRouting()
+    {
+        using namespace hefw;
+        FlowLayout flow;
+        for (int i = 0; i < 7; ++i) {
+            FlowSection s;
+            s.path = QString::number(i);
+            s.height = 96;
+            s.nodes.append({i ? FlowKind::Branch : FlowKind::Start,s.path,{},s.path,1,0,QRectF(0,0,208,84)});
+            flow.sections.append(s);
+            if (i) flow.routes.append({i <= 3 ? 0 : 1,i,false,true});
+        }
+        MapView map;
+        map.resize(660,620);
+        map.show();
+        map.setFlow(flow);
+        map.zoom(100);
+        // 两组各三条分支，只有两条竖线。前一组途经后一组的出口。
+        QSet<int> lanes, ends;
+        for (auto *item : map.scene()->items()) {
+            auto *line = dynamic_cast<QGraphicsPathItem *>(item);
+            if (!line) continue;
+            const auto path = line->path();
+            lanes.insert(qRound(path.boundingRect().left()));
+            ends.insert(qRound(path.currentPosition().y()));
+            QCOMPARE(path.currentPosition().x(),0.);
+            QVERIFY(line->acceptHoverEvents());
+        }
+        QCOMPARE(lanes.size(),2);
+        QCOMPARE(ends.size(),6);
+        QVERIFY(ends.contains(162) && ends.contains(862));
+        auto *v = map.viewport();
+        map.centerOn(100,260);
+        const auto point = map.mapFromScene(-18,162);
+        QTest::mouseMove(v,point);
+        QTRY_VERIFY(map.itemAt(point) && map.itemAt(point)->zValue() > 1);
+        QCOMPARE(map.itemAt(point)->toolTip().simplified(), "0 → 1");
+        // 折线包围的空白区不响应悬停。
+        QVERIFY(!map.itemAt(map.mapFromScene(-18,120)));
+        QTest::mouseMove(v,map.mapFromScene(150,220));
+        QTRY_COMPARE(map.itemAt(point)->zValue(),1.);
     }
 
     void canvasInteraction()
@@ -2949,8 +3139,6 @@ private slots:
     {
         using namespace hefw;
         QTemporaryDir dir;
-        auto project = Project::create(dir.path());
-        QVERIFY(project.error.isEmpty());
         auto write = [&](QString path, QByteArray data) {
             QFile file(dir.filePath(path));
             QVERIFY(file.open(QIODevice::WriteOnly));
@@ -3027,6 +3215,8 @@ private slots:
         QSettings settings(dir.filePath("settings.ini"), QSettings::IniFormat);
         MainWindow window(settings);
         window.show();
+        const auto project = Project::importExtension(dir.path());
+        QVERIFY2(project.error.isEmpty(), qPrintable(project.error));
         window.openProject(project.file);
         auto *tabs = window.findChild<FileTabs *>();
         auto *map = tabs->activeMap();

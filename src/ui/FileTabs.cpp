@@ -5,6 +5,7 @@
 #include "XmlAssist.h"
 #include "canvas/MapView.h"
 #include <QDir>
+#include <QUuid>
 #include <QApplication>
 #include <QClipboard>
 #include <QProcess>
@@ -998,9 +999,27 @@ QString FileTabs::moveResource(const QString &from, const QString &to, const QLi
 
 bool FileTabs::isFixed(const QString &path)
 {
-    return path.isEmpty() || path == "." || path.startsWith("..") || QDir::isAbsolutePath(path) ||
+    return path.isEmpty() || path != QDir::cleanPath(QDir::fromNativeSeparators(path)) ||
+        path == "." || path.startsWith("..") || QDir::isAbsolutePath(path) ||
         path.compare(".hefw", Qt::CaseInsensitive) == 0 || path.startsWith(".hefw/", Qt::CaseInsensitive) ||
         path.endsWith(".hefw", Qt::CaseInsensitive) || path.compare("ExtensionInfo.xml", Qt::CaseInsensitive) == 0;
+}
+
+// 系统回收站可能因沙箱或卷设置不可用。只在项目内移动，不永久删除。
+static QString projectTrash(QDir root, const QFileInfo &source)
+{
+    for (const auto &name : {QStringLiteral(".hefw"), QStringLiteral("trash")}) {
+        const QFileInfo entry(root.filePath(name));
+        if (entry.isSymLink() || entry.isJunction() ||
+            (!entry.exists() && !root.mkdir(name)) || !root.cd(name)) return {};
+    }
+    // 每次删除单独存放，同名资源和非空目录都不覆盖。
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (!root.mkdir(id)) return {};
+    const auto bin = root.filePath(id + "/" + source.fileName());
+    if (root.rename(source.absoluteFilePath(), bin)) return bin;
+    root.rmdir(id);
+    return {};
 }
 
 QString FileTabs::discard(const QString &path, QString &bin)
@@ -1008,7 +1027,8 @@ QString FileTabs::discard(const QString &path, QString &bin)
     const QDir root(m_root);
     const auto source = root.filePath(path);
     const QFileInfo info(source);
-    if (!info.exists() || info.isSymLink())
+    if (isFixed(path) || !info.exists() || info.isSymLink() || info.isJunction() ||
+        QDir(root.canonicalPath()).relativeFilePath(info.canonicalFilePath()).startsWith(".."))
         return tr("找不到 %1。").arg(path);
     for (auto *page : QList<QWidget *>(m_files)) {
         const auto name = qobject_cast<MapView *>(page) ? page->property("section").toString()
@@ -1021,8 +1041,7 @@ QString FileTabs::discard(const QString &path, QString &bin)
     }
     guard->release(source);
     bin.clear();
-    // 没有回收站时报告失败，不做永久删除。
-    if (!QFile::moveToTrash(source, &bin)) {
+    if (!QFile::moveToTrash(source, &bin) && (bin = projectTrash(root, info)).isEmpty()) {
         guard->poke();
         return tr("无法把 %1 移入回收站，未删除。文件可能正被使用，或所在磁盘没有回收站。").arg(path);
     }
@@ -1039,8 +1058,12 @@ QString FileTabs::restore(const QString &path, const QString &bin)
         return tr("%1 已存在。").arg(path);
     if (bin.isEmpty() || !QFileInfo::exists(bin))
         return tr("回收站中已没有 %1，无法撤销删除。").arg(path);
+    const auto folder = QFileInfo(bin).absoluteDir();
+    const bool local = folder.absolutePath().startsWith(QDir(m_root).absoluteFilePath(".hefw/trash/"));
     if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !QDir().rename(bin, target))
-        return tr("无法从回收站还原 %1，请在系统回收站中手动还原。").arg(path);
+        return local ? tr("无法还原 %1，文件保留在 %2。").arg(path, bin)
+                     : tr("无法从回收站还原 %1，请在系统回收站中手动还原。").arg(path);
+    if (local) QDir().rmdir(folder.absolutePath());
     m_index = {};
     guard->poke();
     return {};

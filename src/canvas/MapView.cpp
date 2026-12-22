@@ -3,6 +3,7 @@
 
 #include <QContextMenuEvent>
 #include <cmath>
+#include <optional>
 #include <QGraphicsRectItem>
 #include <QMenu>
 #include <QBuffer>
@@ -227,6 +228,7 @@ public:
             auto label = node.kind == K::Resource ? MapView::tr("资源") : node.kind == K::Floating ? MapView::tr("游离轴  ·  拖动") : node.kind == K::Start ? MapView::tr("扩展入口") :
                 (node.kind == K::Branch ? MapView::tr("分支") : MapView::tr("任务")) +
                 QString("  %1").arg(number, 2, 10, QChar('0'));
+            if (!node.chapter.isEmpty()) label += "  ·  " + node.chapter;
             if (stale)
                 label += MapView::tr("  ·  已过期");
             line(label, 3, color, 12, QFont::DemiBold, 26);
@@ -317,21 +319,35 @@ public:
     NodeItem *source, *target;
     QPointF end, direction;
     QColor ink;
-    bool dashed;
+    bool dashed, external, hovered = false;
+    std::optional<QPointF> junction;
 
-    Connector(NodeItem *from, NodeItem *to, QList<QPointF> points, QColor color, bool dash)
-        : source(from), target(to), ink(color), dashed(dash)
+    Connector(NodeItem *from, NodeItem *to, QList<QPointF> points, QColor color, bool dash,
+              bool between, bool tap)
+        : source(from), target(to), ink(color), dashed(dash), external(between)
     {
         points.erase(std::unique(points.begin(),points.end()),points.end());
         if (points.size() < 2) return;
         setAcceptedMouseButtons(Qt::NoButton);
         setZValue(1);
+        if (external) {
+            // 扩大悬停命中范围，不拦截画布上的点击和拖动。
+            setPen(QPen(Qt::transparent, 10));
+            setAcceptHoverEvents(true);
+            if (source && target)
+                setToolTip((source->section + "  →  " + target->section).toHtmlEscaped());
+        }
         end = points.last();
         auto unit = [](QPointF v) { return v / std::hypot(v.x(),v.y()); };
         direction = unit(end - points.at(points.size()-2));
         QPainterPath line(points.first());
         for (int i = 1; i+1 < points.size(); ++i) {
             const auto p = points.at(i);
+            if (tap && i == points.size()-2) {
+                junction = p;
+                line.lineTo(p);
+                continue;
+            }
             const auto in = p - points.at(i-1), out = points.at(i+1) - p;
             const double r = qMin(7.,qMin(std::hypot(in.x(),in.y()),std::hypot(out.x(),out.y())) / 3);
             line.lineTo(p - r*unit(in));
@@ -340,10 +356,31 @@ public:
         line.lineTo(end);
         setPath(line);
     }
+    QPainterPath shape() const override
+    {
+        // 开放折线的内部留给画布，不把整块矩形都当作连线。
+        if (!external) return QGraphicsPathItem::shape();
+        QPainterPathStroker hit;
+        hit.setWidth(10);
+        return hit.createStroke(path());
+    }
+    void hoverEnterEvent(QGraphicsSceneHoverEvent *event) override
+    {
+        hovered = true;
+        setZValue(1.8);
+        QGraphicsPathItem::hoverEnterEvent(event);
+    }
+    void hoverLeaveEvent(QGraphicsSceneHoverEvent *event) override
+    {
+        hovered = false;
+        setZValue(1);
+        QGraphicsPathItem::hoverLeaveEvent(event);
+    }
     // 拖动期间改为直线，松开后重新布线。
     void follow()
     {
         if (!source || !target) return;
+        junction.reset();
         const auto a = source->sceneBoundingRect(), b = target->sceneBoundingRect();
         const QLineF middle(a.center(),b.center());
         auto edge = [&](const QRectF &r,QPointF fallback) {
@@ -367,14 +404,32 @@ public:
     void paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *) override
     {
         if (path().isEmpty()) return;
-        const bool active = (source && source->isSelected()) || (target && target->isSelected());
+        const bool active = hovered || (source && source->isSelected()) || (target && target->isSelected());
         const auto color = active ? theme::kAccentHover : ink;
         const double scale = QStyleOptionGraphicsItem::levelOfDetailFromTransform(p->worldTransform());
         const double width = qBound(1.5,1.3/qMax(.1,scale),3.0);
-        p->setPen(QPen(color, active ? width+1.4 : width, dashed ? Qt::DashLine : Qt::SolidLine,
-                       Qt::RoundCap,Qt::RoundJoin));
+        const double stroke = (external ? qMax(2.,width) : width) + (active ? 1.4 : 0.);
+        // 主线已由最远的一条绘制，短分支平常只画出口，避免遮掉选中路径。
+        auto draw = [&] {
+            if (junction && !active) p->drawLine(*junction,end);
+            else p->drawPath(path());
+        };
         p->setBrush(Qt::NoBrush);
-        p->drawPath(path());
+        if (external) {
+            // 相交不相连：上层线两侧切开下层线，留白在缩小时仍保持可见。
+            const double gap = qBound(3., 3.5 / qMax(.1,scale), 8.);
+            p->setPen(QPen(theme::kCanvas, stroke + 2*gap, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+            draw();
+        }
+        p->setPen(QPen(color, stroke, dashed && !hovered ? Qt::DashLine : Qt::SolidLine,
+                       Qt::RoundCap,Qt::RoundJoin));
+        draw();
+        if (junction) {
+            const double radius = qBound(4., 3.6 / qMax(.1,scale), 7.);
+            p->setPen(Qt::NoPen);
+            p->setBrush(color);
+            p->drawEllipse(*junction, radius, radius);
+        }
         // 条件文字位于箭头中段，箭头画在它触发的动作上。
         if (target && target->label()) return;
         auto d = direction * qBound(10.,10./qMax(.1,scale),16.);
@@ -518,7 +573,7 @@ QByteArray MapView::fingerprint(int id) const
     out << id << folded << m_notes << s.truncated << s.upward << s.groups << s.groupNames << s.nodes.size() << s.edges.size();
     for (const auto &n : s.nodes) {
         out << int(n.kind) << n.title << n.detail << n.path << n.seconds << n.box << n.group << n.mod << n.order << n.finish
-            << n.note << n.phrase << n.clause << n.key << n.viewId << m_flow.stale.contains(n.path);
+            << n.chapter << n.note << n.phrase << n.clause << n.key << n.viewId << m_flow.stale.contains(n.path);
         if (folded) break;
     }
     for (const auto &e : s.edges) out << e.from << e.to << e.loop;
@@ -844,11 +899,11 @@ void MapView::rebuild()
         return item;
     };
     NodeItem *source = nullptr, *target = nullptr;
-    auto arrow = [&](QList<QPointF> points, QColor color, bool dash = false) {
+    auto arrow = [&](QList<QPointF> points, QColor color, bool dash = false, bool tap = false) {
         const bool own = into != &m_shared;
         if (source && source->label()) source->touch(points.first(),own);
         if (target && target->label()) target->touch(points.last(),own);
-        put(new Connector(source,target,points,color,dash));
+        put(new Connector(source,target,points,color,dash,!own,tap));
     };
     for (int i = 0; i < m_flow.sections.size(); ++i) {
         const auto &s = m_flow.sections.at(i);
@@ -1042,10 +1097,42 @@ void MapView::rebuild()
         }
         if (lane == channels.size()) channels.append(QList<QPair<double,double>>{});
         channels[lane].append({a,b});
-        return edge - 46. - 14*lane;
+        return edge - 40. - 26*lane;
     };
+    // 同一任务发出的向下分支共用一条竖线。先画最远的终点，其余分支以圆点接入。
+    // 只合并默认纵向布局，手动移动、Phase、汇合和回边仍单独分配通道。
+    QMap<int, QList<int>> branches;
+    QSet<const FlowEdge *> bundled;
+    for (const auto &route : std::as_const(m_flow.routes)) {
+        if (!route.branch || route.loop || route.merge || route.targetNode) continue;
+        const auto &src = m_flow.sections.at(route.from);
+        const auto &dst = m_flow.sections.at(route.to);
+        if (!src.phase.isEmpty() || !dst.phase.isEmpty() || !m_positions.contains(src.path)
+            || !m_positions.contains(dst.path) || !src.offset.isNull() || !dst.offset.isNull()) continue;
+        const auto a = m_positions.value(src.path), b = m_positions.value(dst.path);
+        if (a.x() == b.x() && b.y() > a.y() + 84) {
+            branches[route.from].append(route.to);
+            bundled.insert(&route);
+        }
+    }
+    for (auto [from, destinations] : branches.asKeyValueRange()) {
+        auto origin = [&](int id) { return m_positions.value(m_flow.sections.at(id).path); };
+        std::sort(destinations.begin(), destinations.end(), [&](int l, int r) {
+            return origin(l).y() > origin(r).y();
+        });
+        source = at(from,0);
+        const auto start = origin(from) + QPointF(0,62);
+        const double x = externalX(start.y(), origin(destinations.first()).y()+22);
+        const auto color = x == edge-40 ? theme::kViolet : theme::mix(theme::kBlue,theme::kViolet,.82);
+        for (int to : std::as_const(destinations)) {
+            target = at(to,0);
+            const auto end = origin(to) + QPointF(0,22);
+            arrow({start, {x,start.y()}, {x,end.y()}, end}, color, false, to != destinations.first());
+        }
+    }
     QMap<double, int> mergeTracks;
     for (const auto &route : std::as_const(m_flow.routes)) {
+        if (bundled.contains(&route)) continue;
         const auto &src = m_flow.sections.at(route.from);
         const auto &dst = m_flow.sections.at(route.to);
         if (!m_positions.contains(src.path) || !m_positions.contains(dst.path))
@@ -1109,6 +1196,8 @@ void MapView::rebuild()
         const double out = source->label() ? a.center().x() : a.left() + 18, in = target->label() ? b.center().x() : b.left() + 18;
         arrow({{out,a.bottom()},{out,sy},{x,sy},{x,dy},{in,dy},{in,b.top()}},theme::kAccent,true);
     }
+    // 至少留出可见的左侧走线区，同时避免极宽流程把入口挤出视口。
+    m_startMargin = qMin(240., 82. + 26.*qMax(0, int(channels.size())-2));
     m_content = scene()->itemsBoundingRect().adjusted(-18, -22, 18, 22);
     setSceneRect(m_content.adjusted(-5000, -5000, 5000, 5000));
     if (m_align && isVisible())
@@ -1137,7 +1226,7 @@ void MapView::alignStart()
             break;
         }
         if (s.nodes.first().kind == K::Start && m_only.isEmpty()) {
-            corner = QPointF(-82, -22);
+            corner = QPointF(-m_startMargin, -22);
             break;
         }
     }
@@ -1534,6 +1623,15 @@ void MapView::contextMenuEvent(QContextMenuEvent *event)
                 selected.append(head->section);
         }
         selected.sort();
+        if (item->head && (node.kind == K::Mission || node.kind == K::Branch)) {
+            QMenu *previous = nullptr;
+            for (const auto &route : std::as_const(m_flow.routes)) {
+                if (m_flow.sections.at(route.to).path != section) continue;
+                const auto path = m_flow.sections.at(route.from).path;
+                if (!previous) previous = menu.addMenu(tr("上一步"));
+                previous->addAction(QString(path).replace("&", "&&"), this, [this, path] { jump({path, 0, path}); });
+            }
+        }
         emit layoutMenu(&menu, section, item->data(2).toInt(), selected);
         emit nodeMenu(&menu, {node.path, node.ordinal});
         menu.addAction(tr("定位源码"), this, [this, node] { emit editSource({node.path, node.ordinal}); });
@@ -1550,6 +1648,17 @@ void MapView::contextMenuEvent(QContextMenuEvent *event)
         if (!menu.isEmpty()) menu.addSeparator();
     }
     if (m_only.isEmpty() && !m_flow.sections.isEmpty()) {
+        QMenu *chapters = nullptr;
+        QMap<QString,QMenu *> groups;
+        for (const auto &s : std::as_const(m_flow.sections)) {
+            const auto &head = s.nodes.first();
+            if (head.chapter.isEmpty()) continue;
+            if (!chapters) chapters = menu.addMenu(tr("跳转到章节"));
+            if (!groups.contains(head.chapter))
+                groups[head.chapter] = chapters->addMenu(QString(head.chapter).replace("&", "&&"));
+            groups.value(head.chapter)->addAction(QString(s.path).replace("&", "&&"), this,
+                [this, path = s.path] { jump({path, 0, path}); });
+        }
         menu.addAction(tr("收起所有时间轴"), this, [this] {
             for (const auto &s : std::as_const(m_flow.sections))
                 m_folded.insert(s.path);

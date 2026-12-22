@@ -114,7 +114,7 @@ if(BUILD_TESTING)
     endif()
     target_link_libraries(WindowTest PRIVATE hefw_ui Qt6::Test)
     target_compile_definitions(WindowTest PRIVATE HEFW_SOURCE="${CMAKE_SOURCE_DIR}")
-    add_test(NAME WindowTest COMMAND WindowTest -platform offscreen)
+    add_test(NAME WindowTest COMMAND WindowTest -platform offscreen -v1 -o WindowTest.log,txt -o -,txt)
     if(MINGW)
         set_tests_properties(WindowTest PROPERTIES TIMEOUT 55
             ENVIRONMENT "QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QOffscreenIntegrationPlugin>")

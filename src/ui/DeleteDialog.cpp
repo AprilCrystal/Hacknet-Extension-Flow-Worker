@@ -68,7 +68,7 @@ DeleteDialog::DeleteDialog(FileTabs *tabs, const QString &path, ElementRef curre
     }
     m_list->setVisible(!m_items.isEmpty());
     layout->addWidget(m_list, 1);
-    label(tr("文件会移入系统回收站，可以撤销。只检查已识别的 XML，脚本和插件配置中的引用请用「在项目中查找」确认。"), "muted");
+    label(tr("文件优先移入系统回收站，不可用时移入项目的 .hefw/trash，支持撤销。只检查已识别的 XML，脚本和插件配置中的引用请用「在项目中查找」确认。"), "muted");
     if (m_items.isEmpty()) layout->addStretch(1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));

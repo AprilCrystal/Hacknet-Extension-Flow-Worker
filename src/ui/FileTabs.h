@@ -66,7 +66,7 @@ public:
     QString replaceText(const QMap<QString, QList<TextPatch>> &changes);
     // 移动或重命名项目内的文件或文件夹，改写选中的引用并保存，合并为一步撤销。返回失败原因。
     QString moveResource(const QString &from, const QString &to, const QList<Mention> &changes);
-    // 把文件或文件夹移入系统回收站，处理选中的引用并保存，合并为一步撤销。返回失败原因。
+    // 把文件或文件夹移入系统回收站或项目回收站，处理选中的引用并保存，合并为一步撤销。返回失败原因。
     QString deleteResource(const QString &path, const QList<Removal> &items);
     // 固定位置的文件和编辑器数据，不能移动或删除。
     static bool isFixed(const QString &path);

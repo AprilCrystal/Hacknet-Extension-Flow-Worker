@@ -91,7 +91,7 @@ public:
         if (m_stage) return zoomStage(level);
         const QPointF origin = mapToScene(QPoint(0,0));
         const bool atStart = !viewport()->underMouse() && !m_positions.isEmpty() &&
-            qAbs(origin.x()+82)<4 && qAbs(origin.y()+22)<4;
+            qAbs(origin.x()+m_startMargin)<4 && qAbs(origin.y()+22)<4;
         m_level = qBound(5, level, 300);
         setTransform(QTransform::fromScale(m_level / 100., m_level / 100.));
         if (m_far != (m_level < kFar)) {
@@ -301,6 +301,7 @@ private:
     QSet<QString> m_folded;
     QMap<QString, QPointF> m_positions;
     QRectF m_content;
+    double m_startMargin = 82;
     bool m_align = true;
     bool m_notes = true;
     QPoint m_lastPosition;

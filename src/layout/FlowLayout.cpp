@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <cmath>
 
 namespace hefw {
@@ -25,11 +26,140 @@ constexpr int kMaxDepth = 48;
 constexpr int kWidth = 174;
 constexpr int kPitch = 288;
 
+// 任务关系不能依赖时间轴的展开深度、折叠状态或节点数上限。
+// 从任务加载、发布和解锁的位置沿可执行调用反查，遇到最近的任务或扩展入口即停。
+struct MissionGraph
+{
+    QStringList missions;
+    QMap<QString, QStringList> successors, hubs, requirements, evidence;
+    QSet<QString> hasParent;
+    QMap<QString, QStringList> transitions;
+    QMap<QString, QString> subtitles;
+
+    explicit MissionGraph(const GameIndex &index)
+    {
+        QMap<QString, QStringList> callers, publishers, setters, flags, folders;
+        QSet<QString> anchors;
+        QMap<QString, QStringList> chapters;
+        // 过滤加载提示、片尾字幕等借用章节标题显示的消息。
+        static const QRegularExpression numbered(
+            R"(^(?:(?:chapter|phase)\s*[\dIVXLCDM]+(?:\b|$)|第\s*[零一二三四五六七八九十百〇\d]+\s*[章节幕]))",
+            QRegularExpression::CaseInsensitiveOption);
+        auto append = [](QStringList &list, const QString &value) {
+            if (!value.isEmpty() && !list.contains(value)) list.append(value);
+        };
+        auto split = [&](QStringList &list, const QString &values) {
+            for (const auto &value : values.split(',')) append(list, value.trimmed());
+        };
+        for (const auto &[path, doc] : index.files.asKeyValueRange()) {
+            if (doc.kind == ResourceKind::Mission) missions << path;
+            if (doc.kind == ResourceKind::Mission || doc.kind == ResourceKind::Extension)
+                anchors.insert(path);
+            if (doc.kind == ResourceKind::Computer) {
+                for (const auto &e : doc.elements) {
+                    if (e.tag != "missionHubServer") continue;
+                    for (auto [key, file] : e.links.asKeyValueRange())
+                        if (key.startsWith("missionFolderPath")) append(folders[file], path);
+                }
+                continue;
+            }
+            if (!anchors.contains(path) && doc.kind != ResourceKind::Actions &&
+                doc.kind != ResourceKind::Faction && doc.kind != ResourceKind::HackScript) continue;
+            for (const auto &e : doc.elements) {
+                if (e.tag == "posting" && e.parent == 0 && doc.kind == ResourceKind::Mission)
+                    split(requirements[path], e.attributes.value("reqs"));
+                if (e.role == Role::Next || e.role == Role::Branch || e.tag == "StartingMission") {
+                    if (!e.target.isEmpty()) hasParent.insert(e.target);
+                    continue;
+                }
+                if (e.role != Role::Command && e.role != Role::Action && e.role != Role::Entry &&
+                    e.role != Role::Script && e.tag != "Faction") continue;
+                const auto cmd = e.role == Role::Command ? e.text :
+                    e.tag == "RunFunction" ? e.attributes.value("FunctionName") : QString();
+                if (e.tag == "ShowChapterTitle") {
+                    const auto title = e.attributes.value("ChapterTitle").trimmed();
+                    if (numbered.match(title).hasMatch()) {
+                        append(chapters[path], title);
+                        subtitles[title] = e.attributes.value("ChapterSubTitle").trimmed();
+                    }
+                }
+                if (cmd.startsWith("addFlags:")) {
+                    QStringList names;
+                    split(names, cmd.section(':', 1));
+                    for (const auto &name : names) append(flags[name], path);
+                }
+                if (cmd.startsWith("setHubServer:")) {
+                    const auto hub = index.computers.value(cmd.section(':', 1).trimmed().toCaseFolded());
+                    if (!hub.isEmpty()) append(setters[hub], path);
+                }
+                if (e.target.isEmpty() || cmd.startsWith("setFaction:")) continue;
+                const auto target = index.files.constFind(e.target);
+                if (target == index.files.cend()) continue;
+                if (target->kind == ResourceKind::Actions || target->kind == ResourceKind::Faction ||
+                    target->kind == ResourceKind::HackScript) {
+                    append(callers[e.target], path);
+                } else if (target->kind == ResourceKind::Mission &&
+                           (e.tag == "LoadMission" || e.tag == "AddMissionToHubServer")) {
+                    append(publishers[e.target], path);
+                    if (e.tag == "AddMissionToHubServer")
+                        append(hubs[e.target], e.attributes.value("TargetComp"));
+                    append(evidence[e.target], e.tag + " · " + path + ":" + QString::number(e.line));
+                }
+            }
+        }
+
+        QHash<QString, QStringList> origins;
+        auto upstream = [&](const QString &source) {
+            if (origins.contains(source)) return origins.value(source);
+            QStringList result, todo{source};
+            QSet<QString> seen;
+            while (!todo.isEmpty()) {
+                const auto current = todo.takeLast();
+                if (seen.contains(current)) continue;
+                seen.insert(current);
+                if (anchors.contains(current)) result << current;
+                else todo.append(callers.value(current));
+            }
+            result.sort();
+            origins.insert(source, result);
+            return result;
+        };
+        for (const auto &[source, titles] : chapters.asKeyValueRange())
+            for (const auto &parent : upstream(source))
+                for (const auto &title : titles) append(transitions[parent], title);
+        for (const auto &mission : std::as_const(missions)) {
+            auto connect = [&](const QStringList &sources, const QString &reason) {
+                bool found = false;
+                for (const auto &source : sources) {
+                    for (const auto &parent : upstream(source)) {
+                        if (!reason.isEmpty() && parent == mission) continue;
+                        append(successors[parent], mission);
+                        hasParent.insert(mission);
+                        if (!reason.isEmpty()) append(evidence[mission], reason + " · " + source);
+                        found = true;
+                    }
+                }
+                return found;
+            };
+            connect(publishers.value(mission), {});
+            if (!folders.contains(mission) && !hubs.contains(mission)) continue;
+            // posting.reqs 是领取条件，不代表自动接取。找不到标记来源时才退回到设置 Hub 的位置。
+            bool gated = false;
+            for (const auto &name : requirements.value(mission))
+                if (connect(flags.value(name), "addFlags:" + name)) gated = true;
+            for (const auto &hub : folders.value(mission)) {
+                append(hubs[mission], index.files.constFind(hub)->elements.first().attributes.value("id"));
+                append(evidence[mission], "missionHubServer · " + hub);
+                if (!gated) connect(setters.value(hub), "setHubServer");
+            }
+        }
+    }
+};
+
 struct Timeline
 {
     const GameIndex &index;
     FlowSection &section;
-    QList<QString> &loads;
     QMap<QString, int> ancestors;
     // 展开过程中读取过的文件，用于判断结果能否沿用。
     QHash<QString, GameResource> *uses = nullptr;
@@ -101,8 +231,6 @@ struct Timeline
             return;
         }
         if (found->kind == ResourceKind::Mission) {
-            if (e.tag == "LoadMission")
-                loads.append(e.target);
             add(FlowKind::File, fileName(e.target), e.tag, e.target, {}, time, parent);
             return;
         }
@@ -783,8 +911,7 @@ FlowLayout FlowLayout::resource(const GameIndex &index, const QString &path, con
     const auto &root = it->elements.first();
     s.nodes.append({FlowKind::Resource, fileName(path), root.tag + "  " + root.attributes.value("id"),
                     path, 1, 0, QRectF(0,0,208,84), path});
-    QList<QString> ignored;
-    Timeline timeline{index,s,ignored};
+    Timeline timeline{index,s};
     timeline.ancestors.insert(path,0);
     if (it->kind == ResourceKind::Computer) {
         QList<int> ids{0};
@@ -816,10 +943,24 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout, 
     for (auto [path, doc] : index.files.asKeyValueRange())
         if (doc.kind == ResourceKind::Extension)
             entry = path;
+    const MissionGraph graph(index);
     struct Visit { QString path; int from; bool branch; };
     QList<Visit> pending{{entry, -1, false}};
     QMap<QString, int> placed;
-    while (!pending.isEmpty()) {
+    // 先排可达链，再排无前驱的独立链，最后处理完全封闭的环。不制造虚假的起点连线。
+    QStringList remaining;
+    for (const auto &path : graph.missions)
+        if (!graph.hasParent.contains(path)) remaining << path;
+    remaining.append(graph.missions);
+    QSet<QString> detached;
+    bool independent = false;
+    while (!pending.isEmpty() || !remaining.isEmpty()) {
+        if (pending.isEmpty()) {
+            const auto path = remaining.takeFirst();
+            if (placed.contains(path)) continue;
+            independent = true;
+            pending.append({path, -1, false});
+        }
         const auto visit = pending.takeFirst();
         auto it = index.files.constFind(visit.path);
         if (it == index.files.cend() || (visit.from >= 0 && it->kind != ResourceKind::Mission))
@@ -834,16 +975,20 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout, 
         FlowSection section;
         section.path = visit.path;
         section.height = 92;
-        const bool start = visit.from < 0;
+        const bool start = visit.path == entry;
+        if (independent) detached.insert(visit.path);
         QString title = start ? QString("Extension Start") : fileName(visit.path);
         QString detail = start ? tr("StartingMission 未设置") : tr("无后继任务");
-        QList<QString> loads;
+        QSet<QString> direct;
         for (const auto &e : it->elements) {
             if (e.tag == "StartingMission" || e.role == Role::Next) {
                 detail = (start ? "StartingMission  " : "→  ") + fileName(e.text);
-                if (!e.target.isEmpty())
+                if (!e.target.isEmpty()) {
+                    direct.insert(e.target);
                     pending.prepend({e.target, id, false});
+                }
             } else if (e.role == Role::Branch && !e.target.isEmpty()) {
+                direct.insert(e.target);
                 pending.append({e.target, id, true});
             }
         }
@@ -856,22 +1001,20 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout, 
                 return same(now == index.files.cend() ? GameResource{} : now.value(), use.second);
             })) {
             section = kept->raw;
-            loads = kept->loads;
             entries.insert(key, *kept);
         } else {
             FlowCache::Entry entry;
-            Timeline timeline{index, section, loads};
+            Timeline timeline{index, section};
             if (cache) timeline.uses = &entry.uses;
             timeline.build(it.value());
             if (cache) {
                 entry.uses.insert(visit.path, it.value());
                 entry.raw = section;
-                entry.loads = loads;
                 entries.insert(key, entry);
             }
         }
-        for (const auto &load : loads)
-            pending.append({load, id, true});
+        for (const auto &load : graph.successors.value(visit.path))
+            if (!direct.contains(load)) pending.append({load, id, true});
         out.sections.append(std::move(section));
     }
     for (int i = 1; i < out.sections.size(); ++i) {
@@ -882,7 +1025,7 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout, 
         if (!leads)
             markFinish(out.sections[i]);
     }
-    // 未再出现的任务不保留。
+    // 清理已不存在的任务。
     if (cache) cache->entries = std::move(entries);
     const auto axes = layout.value("axes").toObject();
     QHash<QString, QString> homes;
@@ -917,13 +1060,67 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout, 
                                   QRectF(0, 0, 208, 84), tr("拖动标题移动整条游离轴"), e.ordinal});
             // 组内编辑以所在的条件为轨道标题。
             if (e.parent >= 0) section.nodes[0].phrase = conditionText(file->elements.at(e.parent), &section.nodes[0].clause);
-            QList<QString> ignored;
-            Timeline{index, section, ignored}.actionChain(path, e, 0, 0);
+            Timeline{index, section}.actionChain(path, e, 0, 0);
             out.sections.append(std::move(section));
             break;
         }
     }
+    // 仅用真实任务边推断章节。多条前驱携带不同章节时不强行归类，也不修改手动 Phase。
+    QMap<int, QList<int>> children;
+    QMap<int, QStringList> previous;
+    QMap<int, QSet<QString>> chapters;
+    QList<int> todo;
+    for (const auto &route : std::as_const(out.routes)) {
+        const auto &from = out.sections.at(route.from).path;
+        previous[route.to] << from;
+        const auto titles = graph.transitions.value(from);
+        if (titles.isEmpty()) children[route.from] << route.to;
+        else if (titles.size() == 1) {
+            chapters[route.to].insert(titles.first());
+            todo << route.to;
+        }
+    }
+    while (!todo.isEmpty()) {
+        const int from = todo.takeFirst();
+        for (const int to : children.value(from)) {
+            if (!to || chapters.value(to).size() >= 2) continue;
+            const auto count = chapters.value(to).size();
+            chapters[to].unite(chapters.value(from));
+            if (chapters.value(to).size() != count) todo << to;
+        }
+    }
     organize(out, layout, placed, index, cache);
+    // 来自其他文件的入边可能单独变化。分组缓存复用之后再写标题与提示。
+    for (const auto &path : graph.missions) {
+        const int id = placed.value(path, -1);
+        if (id < 0) continue;
+        auto &head = out.sections[id].nodes.first();
+        QStringList badges;
+        if (detached.contains(path)) badges << tr("未接入入口");
+        if (graph.hubs.contains(path)) {
+            badges << "Hub " + graph.hubs.value(path).join(", ");
+            if (!graph.requirements.value(path).isEmpty())
+                badges << graph.requirements.value(path).join(" + ");
+        }
+        if (head.detail == "→  NONE" || head.detail == tr("无后继任务")) {
+            const auto next = graph.successors.value(path);
+            if (!next.isEmpty()) {
+                head.detail = next.size() == 1 ? "→  " + fileName(next.first()) : tr("%1 个后续任务").arg(next.size());
+                head.tooltip = path + "\n" + head.detail;
+            }
+        }
+        if (chapters.value(id).size() == 1) {
+            head.chapter = *chapters.value(id).cbegin();
+            const auto subtitle = graph.subtitles.value(head.chapter);
+            head.tooltip += "\n" + head.chapter + (subtitle.isEmpty() ? QString() : " · " + subtitle);
+        }
+        if (!badges.isEmpty()) head.detail = badges.join(" · ");
+        if (previous.contains(id))
+            head.tooltip += "\n" + tr("上一步") + "\n" + previous.value(id).join("\n");
+        if (graph.evidence.contains(path))
+            head.tooltip += "\n" + graph.evidence.value(path).join("\n");
+        if (!badges.isEmpty()) head.tooltip += "\n" + head.detail;
+    }
     return out;
 }
 }

@@ -49,6 +49,8 @@ public:
         } else {
             layout->addStretch();
         }
+        layout->setContentsMargins(20, 20, 20, 16);
+        layout->setSpacing(12);
         auto *info = new QLabel;
         info->setTextFormat(Qt::PlainText);
         info->setWordWrap(true);
@@ -59,6 +61,8 @@ public:
         layout->addLayout(controls);
         auto *play = new QToolButton;
         play->setText(FileTabs::tr("播放"));
+        play->setProperty("boxed", true);
+        controls->setSpacing(10);
         controls->addWidget(play);
         auto *seek = new QSlider(Qt::Horizontal);
         seek->setRange(0, 0);
@@ -68,6 +72,7 @@ public:
         auto *mute = new QToolButton;
         mute->setText(FileTabs::tr("静音"));
         mute->setCheckable(true);
+        mute->setProperty("boxed", true);
         controls->addWidget(mute);
         connect(mute, &QToolButton::toggled, audio, &QAudioOutput::setMuted);
         connect(play, &QToolButton::clicked, this, [this] {
@@ -146,6 +151,7 @@ QWidget *makePreview(const QString &path, const QByteArray &sample, const QStrin
         details += FileTabs::tr("   ·   只读预览（前 %1 字节）").arg(sample.size());
     }
     auto *caption = new QLabel;
+    caption->setProperty("role", "muted");
     caption->setTextFormat(Qt::PlainText);
     caption->setText(details);
     caption->setWordWrap(true);

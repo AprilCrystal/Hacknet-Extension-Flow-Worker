@@ -1,0 +1,29 @@
+{
+  "table": "Person",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Degrees",
+      "description": "学历",
+      "unique": true
+    },
+    {
+      "tag": "Birthplace",
+      "attributes": {
+        "name": "text"
+      },
+      "description": "出生地",
+      "unique": true
+    },
+    {
+      "tag": "DOB",
+      "description": "出生日期，日/月/年",
+      "unique": true
+    },
+    {
+      "tag": "Medical",
+      "description": "医疗记录",
+      "unique": true
+    }
+  ]
+}

@@ -9,18 +9,32 @@ find_path(COMPAT_ROOT include/qt6/QtCore5Compat/QTextCodec
     HINTS "${PROJECT_SOURCE_DIR}/build/packages/ucrt64" "$ENV{UCRT64_ROOT}" REQUIRED)
 qt_standard_project_setup()
 add_subdirectory(third_party)
-add_library(hefw_xml STATIC src/xml/XmlDocument.cpp)
+add_library(hefw_xml STATIC src/xml/XmlDocument.cpp src/xml/XmlFormat.cpp)
 target_include_directories(hefw_xml PUBLIC src)
 target_link_libraries(hefw_xml PUBLIC Qt6::Core PRIVATE tree_xml)
 
 add_library(hefw_project STATIC src/project/Project.cpp src/project/Project.h)
 add_custom_target(hefw_definitions COMMAND "${CMAKE_COMMAND}" -E copy_directory
     "${PROJECT_SOURCE_DIR}/definitions" "${CMAKE_CURRENT_BINARY_DIR}/definitions")
-add_library(hefw_game STATIC src/publishing/Publisher.cpp src/game/Definitions.cpp src/game/VanillaAdapter.cpp src/game/Pathfinder.cpp src/game/Content.cpp src/preview/Simulation.cpp src/preview/Diagnostics.cpp)
+add_library(hefw_game STATIC src/publishing/Publisher.cpp src/game/Definitions.cpp src/game/VanillaAdapter.cpp src/game/Pathfinder.cpp src/game/Content.cpp src/preview/Simulation.cpp src/preview/NetLayout.cpp src/preview/Diagnostics.cpp)
 add_library(hefw_layout STATIC src/layout/FlowLayout.cpp)
 target_link_libraries(hefw_layout PUBLIC hefw_game)
-add_library(hefw_canvas STATIC src/canvas/MapView.cpp src/canvas/MapView.h)
-target_link_libraries(hefw_canvas PUBLIC hefw_layout Qt6::Widgets)
+if(WIN32)
+    set(PTY src/terminal/PtyWindows.cpp)
+else()
+    set(PTY src/terminal/PtyUnix.cpp)
+endif()
+add_library(hefw_terminal STATIC src/terminal/Screen.cpp src/terminal/Screen.h src/terminal/Pty.h ${PTY})
+target_include_directories(hefw_terminal PUBLIC src)
+target_link_libraries(hefw_terminal PUBLIC Qt6::Core)
+add_library(hefw_theme STATIC src/ui/Theme.cpp src/ui/Theme.h src/ui/Language.cpp src/ui/Language.h)
+target_include_directories(hefw_theme PUBLIC src)
+target_link_libraries(hefw_theme PUBLIC Qt6::Widgets)
+qt_add_resources(hefw_theme theme PREFIX /hefw BASE resources
+    FILES resources/chevron-down.png resources/chevron-down@2x.png resources/en.json)
+add_library(hefw_canvas STATIC src/canvas/MapView.cpp src/canvas/MapView.h
+    src/canvas/GroupStage.cpp src/canvas/GroupStage.h src/canvas/CanvasEdit.h)
+target_link_libraries(hefw_canvas PUBLIC hefw_layout hefw_theme Qt6::Widgets)
 target_include_directories(hefw_game PUBLIC src)
 target_link_libraries(hefw_game PUBLIC Qt6::Core PRIVATE tree_xml)
 add_library(hefw_editor STATIC src/project/Identity.cpp src/editor/EditService.cpp)
@@ -30,16 +44,28 @@ target_link_libraries(hefw_project PUBLIC Qt6::Core)
 
 find_path(MEDIA_ROOT include/qt6/QtMultimedia/QMediaPlayer
     HINTS "${PROJECT_SOURCE_DIR}/build/packages/ucrt64" "$ENV{UCRT64_ROOT}" REQUIRED)
-add_library(hefw_ui STATIC src/preview/PreviewPanel.h src/preview/PreviewPanel.cpp src/ui/MainWindow.cpp src/ui/MainWindow.h
+add_library(hefw_ui STATIC src/preview/PreviewPanel.h src/preview/PreviewPanel.cpp
+    src/preview/SimulationHost.h src/preview/SimulationHost.cpp src/preview/GameLook.h src/preview/GameLook.cpp
+    src/preview/NetMapView.h src/preview/NetMapView.cpp src/preview/GamePage.h src/preview/GamePage.cpp
+    src/ui/MainWindow.cpp src/ui/MainWindow.h
     src/ui/CallsPanel.cpp src/ui/CallsPanel.h
     src/ui/GamePanel.cpp src/ui/GamePanel.h
+    src/ui/SearchPanel.cpp src/ui/SearchPanel.h
+    src/ui/RenameDialog.cpp src/ui/RenameDialog.h
+    src/ui/DeleteDialog.cpp src/ui/DeleteDialog.h
+    src/ui/TerminalPanel.cpp src/ui/TerminalPanel.h
+    src/ui/EntryDialog.cpp src/ui/EntryDialog.h
+    src/ui/ProjectDialog.cpp src/ui/ProjectDialog.h
+    src/ui/FlowEditor.cpp src/ui/FlowEditor.h
+    src/ui/FieldEdit.cpp src/ui/FieldEdit.h
+    src/ui/ManagerPage.cpp src/ui/ManagerPage.h
     src/ui/XmlAssist.cpp src/ui/ScintillaEditor.cpp src/ui/ScintillaEditor.h
     src/ui/ProjectGuard.cpp src/ui/FileTabs.cpp src/ui/Workspace.cpp src/ui/FileTabs.h src/ui/FilePreview.cpp)
 target_include_directories(hefw_ui PRIVATE "${MEDIA_ROOT}/include/qt6")
 target_link_libraries(hefw_ui PRIVATE "${MEDIA_ROOT}/lib/libQt6MultimediaWidgets.dll.a"
     "${MEDIA_ROOT}/lib/libQt6Multimedia.dll.a")
 target_include_directories(hefw_ui PUBLIC src)
-target_link_libraries(hefw_ui PUBLIC Qt6::Widgets hefw_project hefw_xml hefw_canvas hefw_editor scintilla PRIVATE Qt6::Concurrent)
+target_link_libraries(hefw_ui PUBLIC Qt6::Widgets hefw_project hefw_xml hefw_canvas hefw_editor hefw_terminal scintilla PRIVATE Qt6::Concurrent)
 
 qt_add_executable(HEFW WIN32 src/app/main.cpp)
 target_link_libraries(HEFW PRIVATE hefw_ui)
@@ -87,6 +113,7 @@ if(BUILD_TESTING)
         add_dependencies(WindowTest pf_fixture)
     endif()
     target_link_libraries(WindowTest PRIVATE hefw_ui Qt6::Test)
+    target_compile_definitions(WindowTest PRIVATE HEFW_SOURCE="${CMAKE_SOURCE_DIR}")
     add_test(NAME WindowTest COMMAND WindowTest -platform offscreen)
     if(MINGW)
         set_tests_properties(WindowTest PROPERTIES TIMEOUT 55

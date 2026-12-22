@@ -4,80 +4,135 @@
   "entries": [
     {
       "tag": "StartingActions",
-      "value": "actions"
+      "value": "actions",
+      "unique": true,
+      "description": "新开局时加载的条件动作"
     },
     {
       "tag": "StartingMission",
-      "value": "mission"
+      "value": "mission",
+      "unique": true,
+      "description": "进入游戏后收到的第一个任务"
     },
     {
       "tag": "Faction",
-      "value": "factionFile"
+      "value": "factionFile",
+      "description": "要加载的阵营文件，可以有多个"
     },
     {
-      "tag": "Name"
+      "tag": "Name",
+      "unique": true,
+      "description": "扩展名称，至少包含一个字母或数字"
     },
     {
-      "tag": "Description"
+      "tag": "Description",
+      "unique": true,
+      "value": "body",
+      "description": "扩展菜单中显示的说明"
     },
     {
-      "tag": "Language"
+      "tag": "Language",
+      "unique": true,
+      "value": "enum:en-us|de-de|fr-be|ru-ru|es-ar|ko-kr|ja-jp|zh-cn",
+      "description": "扩展使用的语言"
     },
     {
       "tag": "AllowSaves",
-      "value": "bool"
+      "value": "bool",
+      "unique": true,
+      "description": "是否允许存档"
     },
     {
-      "tag": "StartingVisibleNodes"
+      "tag": "StartingVisibleNodes",
+      "unique": true,
+      "value": "computers",
+      "description": "开局时显示在地图上的节点，填写节点 ID，用逗号分隔"
     },
     {
       "tag": "StartsWithTutorial",
-      "value": "bool"
+      "value": "bool",
+      "unique": true,
+      "description": "开局播放原版教程"
     },
     {
       "tag": "HasIntroStartup",
-      "value": "bool"
+      "value": "bool",
+      "unique": true,
+      "description": "开局显示 Intro.txt 中的片头文字"
     },
     {
       "tag": "StartingTheme",
-      "value": "theme"
+      "value": "theme",
+      "unique": true,
+      "description": "开局主题，内置主题名或主题文件路径"
     },
     {
       "tag": "IntroStartupSong",
-      "value": "music"
+      "value": "music",
+      "unique": true,
+      "description": "开局播放的音乐"
     },
     {
-      "tag": "IntroStartupSongDelay"
+      "tag": "IntroStartupSongDelay",
+      "unique": true,
+      "value": "number",
+      "description": "音乐在片头开始后多少秒播放"
     },
     {
-      "tag": "SequencerSpinUpTime"
+      "tag": "SequencerSpinUpTime",
+      "unique": true,
+      "value": "number",
+      "description": "ExtensionSequencer 的启动时间，单位为秒"
     },
     {
       "tag": "ActionsToRunOnSequencerStart",
-      "value": "actions"
+      "value": "actions",
+      "unique": true,
+      "description": "ExtensionSequencer 启动后加载的条件动作"
     },
     {
-      "tag": "SequencerFlagRequiredForStart"
+      "tag": "SequencerFlagRequiredForStart",
+      "unique": true,
+      "description": "运行 ExtensionSequencer 需要的标记"
     },
     {
       "tag": "SequencerTargetID",
-      "value": "computer"
+      "value": "computer",
+      "unique": true,
+      "description": "ExtensionSequencer 要求连接的节点"
     },
     {
-      "tag": "WorkshopDescription"
+      "tag": "WorkshopDescription",
+      "unique": true,
+      "value": "body",
+      "description": "创意工坊中的说明"
     },
     {
-      "tag": "WorkshopVisibility"
+      "tag": "WorkshopVisibility",
+      "unique": true,
+      "value": "enum:0|1|2",
+      "description": "创意工坊可见性，0 公开，1 仅好友，2 仅自己"
     },
     {
-      "tag": "WorkshopTags"
+      "tag": "WorkshopTags",
+      "unique": true,
+      "description": "创意工坊标签，用逗号分隔"
     },
     {
       "tag": "WorkshopPreviewImagePath",
-      "value": "image"
+      "value": "image",
+      "unique": true,
+      "description": "创意工坊预览图"
     },
     {
-      "tag": "WorkshopLanguage"
+      "tag": "WorkshopLanguage",
+      "unique": true,
+      "description": "创意工坊中标注的语言"
+    },
+    {
+      "tag": "WorkshopPublishID",
+      "unique": true,
+      "description": "创意工坊条目编号，首次发布后由游戏写入"
     }
   ]
 }

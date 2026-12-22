@@ -2,8 +2,10 @@
 #include "preview/Simulation.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDirIterator>
 #include <QFile>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringConverter>
 #include <QXmlStreamReader>
@@ -12,7 +14,69 @@
 
 namespace hefw {
 extern "C" const TSLanguage *tree_sitter_xml();
+
+QString digest(const QString &source)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+// 紧贴条目的注释归该条目。隔了空行，或跟在上一条目同行末尾的注释留在原处。
+int commentStart(const QString &s, int pos)
+{
+    int start = pos;
+    while (true) {
+        int gap = pos;
+        while (gap && s[gap - 1].isSpace())
+            --gap;
+        const auto between = QStringView(s).mid(gap, pos - gap);
+        if (between.count('\n') > 1 || gap < 3 || QStringView(s).mid(gap - 3, 3) != u"-->")
+            break;
+        const int open = s.lastIndexOf("<!--", gap - 3);
+        if (open < 0)
+            break;
+        static const QRegularExpression comments("<!--.*?-->");
+        const int line = s.lastIndexOf('\n', open) + 1;
+        if (between.contains('\n') && !s.mid(line, open - line).remove(comments).trimmed().isEmpty())
+            break;
+        start = pos = open;
+    }
+    return start;
+}
+
 namespace {
+struct Comment { int begin, end, parent; };
+
+// 去掉分隔用的装饰符号。
+QString plain(const QString &source, const Comment &c)
+{
+    static const QRegularExpression edge(R"(^[\s\-=*#~_]+|[\s\-=*#~_]+$)");
+    return source.mid(c.begin + 4, c.end - c.begin - 7).remove(edge);
+}
+
+void attachComments(GameResource &doc, const QList<Comment> &comments)
+{
+    if (comments.isEmpty() || doc.elements.isEmpty())
+        return;
+    auto append = [](QString &to, const QString &text) {
+        if (!text.isEmpty())
+            to += (to.isEmpty() ? QString() : QString("\n")) + text;
+    };
+    QList<bool> owned(comments.size(), false);
+    for (auto &e : doc.elements) {
+        const int start = commentStart(doc.source, e.begin);
+        if (start == e.begin)
+            continue;
+        auto it = std::lower_bound(comments.cbegin(), comments.cend(), start, [](const Comment &c, int at) { return c.begin < at; });
+        for (; it != comments.cend() && it->begin < e.begin; ++it) {
+            owned[it - comments.cbegin()] = true;
+            append(e.note, plain(doc.source, *it));
+        }
+    }
+    for (int i = 0; i < comments.size(); ++i)
+        if (!owned.at(i))
+            append(doc.elements[qMax(0, comments.at(i).parent)].groupNote, plain(doc.source, comments.at(i)));
+}
+
 // 用语法树的原始范围对齐语义元素，范围以 QString 的 UTF-16 单元表示。
 bool attachRanges(GameResource &doc)
 {
@@ -27,6 +91,7 @@ bool attachRanges(GameResource &doc)
     auto cursor = ts_tree_cursor_new(ts_tree_root_node(tree.get()));
     int next = 0, offset = 0, position = 0;
     QList<int> stack;
+    QList<Comment> comments;
     auto advance = [&](int target) {
         while (offset < target) {
             auto c = static_cast<unsigned char>(bytes[offset++]);
@@ -39,7 +104,10 @@ bool attachRanges(GameResource &doc)
     for (;;) {
         auto node = ts_tree_cursor_current_node(&cursor);
         const QByteArrayView kind(ts_node_type(node));
-        if (kind == "STag" || kind == "EmptyElemTag") {
+        if (kind == "Comment") {
+            const int from = advance(ts_node_start_byte(node));
+            comments.append({from, advance(ts_node_end_byte(node)), stack.isEmpty() ? -1 : stack.last()});
+        } else if (kind == "STag" || kind == "EmptyElemTag") {
             if (next >= doc.elements.size()) { ok = false; break; }
             auto &e = doc.elements[next];
             e.begin = advance(ts_node_start_byte(node));
@@ -61,7 +129,10 @@ bool attachRanges(GameResource &doc)
         while (!ts_tree_cursor_goto_next_sibling(&cursor)) {
             if (!ts_tree_cursor_goto_parent(&cursor)) {
                 ts_tree_cursor_delete(&cursor);
-                return ok && next == doc.elements.size() && stack.isEmpty();
+                ok = ok && next == doc.elements.size() && stack.isEmpty();
+                if (ok)
+                    attachComments(doc, comments);
+                return ok;
             }
         }
     }
@@ -94,18 +165,18 @@ void action(GameResource &doc, GameElement &e, bool pf)
 {
     e.role = Role::Action;
     if (!kActions.contains(e.tag) && e.plugin.isEmpty())
-        doc.issues.append({e.line, (pf ? tr("PF 未静态识别动作 %1") : tr("原版未注册动作 %1")).arg(e.tag)});
+        doc.issues.append({e.line, "action.unknown", (pf ? tr("PF 未静态识别动作 %1") : tr("原版未注册动作 %1")).arg(e.tag)});
     if (e.attributes.contains("Delay")) {
         bool ok;
         e.delay = e.attributes.value("Delay").toDouble(&ok);
         if (!ok || !std::isfinite(e.delay))
-            doc.issues.append({e.line, tr("Delay 不是有效数字")});
+            doc.issues.append({e.line, "delay.invalid", tr("Delay 不是有效数字")});
     }
     static const QSet<QString> decorated{"LoadMission","AddAsset","AddMissionToHubServer",
         "RemoveMissionFromHubServer","AddThreadToMissionBoard","CopyAsset"};
     const bool needsHost = e.plugin.isEmpty() ? decorated.contains(e.tag) : e.delayableMod;
     if (pf && needsHost && e.delay != 0 && !e.attributes.contains("DelayHost")) {
-        doc.issues.append({e.line,tr("PF · %1 缺少 DelayHost，游戏将忽略 Delay").arg(e.tag)});
+        doc.issues.append({e.line, "delay.host-missing", tr("PF · %1 缺少 DelayHost，游戏将忽略 Delay").arg(e.tag)});
         e.delay = 0;
     }
     if (!e.plugin.isEmpty()) return;
@@ -185,13 +256,13 @@ void interpret(GameResource &doc, const PfCatalog *mods)
                 e.customTable = "actions";
                 bool ok;
                 e.attributes.value("ValueRequired").toInt(&ok);
-                if (!ok) doc.issues.append({e.line, tr("阵营触发器缺少有效的 ValueRequired")});
+                if (!ok) doc.issues.append({e.line, "trigger.value-invalid", tr("阵营触发器缺少有效的 ValueRequired")});
             } else if (parent.role == Role::Trigger) {
                 action(doc, e, mods != nullptr);
             }
         } else if (doc.kind == ResourceKind::Extension && e.parent == 0) {
             if (e.tag == "Name" && e.text.trimmed().isEmpty())
-                doc.issues.append({e.line, tr("扩展名称为空")});
+                doc.issues.append({e.line, "extension.name-missing", tr("扩展名称为空")});
             if (e.tag == "StartingMission" || e.tag == "StartingActions" || e.tag == "ActionsToRunOnSequencerStart") {
                 e.role = Role::Entry;
                 if (e.text != "NONE" || e.tag == "ActionsToRunOnSequencerStart") {
@@ -217,12 +288,12 @@ void interpret(GameResource &doc, const PfCatalog *mods)
             } else if (e.parent == 0 && (e.tag == "missionStart" || e.tag == "missionEnd")) {
                 e.role = Role::Command;
                 if (mods && e.text.isEmpty())
-                    doc.issues.append({e.line,tr("PF · %1 缺少任务函数").arg(e.tag)});
+                    doc.issues.append({e.line, "mission.function-missing", tr("PF · %1 缺少任务函数").arg(e.tag)});
                 command(e, e.text);
             } else if (parent.tag == "goals" && e.tag == "goal") {
                 e.role = Role::Goal;
                 if (e.attributes.value("type").isEmpty())
-                    doc.issues.append({e.line, tr("任务目标缺少 type")});
+                    doc.issues.append({e.line, "goal.type-missing", tr("任务目标缺少 type")});
             } else if (parent.tag == "email") {
                 e.role = Role::Mail;
                 fields.insert("email/" + e.tag);
@@ -231,13 +302,13 @@ void interpret(GameResource &doc, const PfCatalog *mods)
             if (e.parent == 0) {
                 e.role = Role::Condition;
                 if (!kConditions.contains(e.tag) && e.plugin.isEmpty() && !(mods && e.tag == "DoesNotHaveFlags"))
-                    doc.issues.append({e.line, (mods ? tr("PF 未静态识别条件 %1") : tr("原版未注册条件 %1")).arg(e.tag)});
+                    doc.issues.append({e.line, "condition.unknown", (mods ? tr("PF 未静态识别条件 %1") : tr("原版未注册条件 %1")).arg(e.tag)});
             } else if (parent.role == Role::Condition) {
                 action(doc, e, mods != nullptr);
             }
         }
         if (e.expected != ResourceKind::Other && e.reference.trimmed().isEmpty())
-            doc.issues.append({e.line, tr("%1 缺少引用路径").arg(e.tag)});
+            doc.issues.append({e.line, "reference.empty", tr("%1 缺少引用路径").arg(e.tag)});
     }
     QStringList required;
     if (doc.kind == ResourceKind::Extension)
@@ -246,7 +317,8 @@ void interpret(GameResource &doc, const PfCatalog *mods)
         required = {"goals", "nextMission", "email/sender", "email/subject", "email/body", "email/attachments"};
     for (const auto &field : required)
         if (!fields.contains(field))
-            doc.issues.append({1, tr("缺少 %1").arg(field)});
+            doc.issues.append({1, doc.kind == ResourceKind::Extension ? "extension.name-missing" : "field.missing",
+                               tr("缺少 %1").arg(field)});
 }
 }
 
@@ -298,23 +370,25 @@ GameResource VanillaAdapter::parse(const QString &path, const QString &source, c
     if (xml.hasError()) {
         result.malformed = true;
         result.elements.clear();
-        result.issues.append({int(xml.lineNumber()), tr("XML 语法错误，暂停语义解析")});
+        result.issues.append({int(xml.lineNumber()), "xml.syntax", tr("XML 语法错误，暂停语义解析")});
     } else {
         interpret(result, mods);
         result.source = source;
+        result.digest = digest(source);
         result.editable = attachRanges(result);
     }
     return result;
 }
 
-static std::shared_ptr<const ProjectSnapshot> readProject(const QString &root, bool pf, const ProjectSnapshot *previous)
+static std::shared_ptr<const ProjectSnapshot> readProject(const QString &root, bool pf, const ProjectSnapshot *previous,
+                                                          const QString &definitionRoot)
 {
     auto disk = std::make_shared<ProjectSnapshot>();
     disk->pathfinder = pf;
     if (pf)
         disk->mods = PfCatalog::scan(root,previous ? &previous->mods : nullptr);
     const bool reuse = previous && previous->mods.entries == disk->mods.entries;
-    disk->definitions.load(root, *disk);
+    disk->definitions.load(definitionRoot, *disk);
     const QDir base(root);
     QDirIterator it(root, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
     while (it.hasNext()) {
@@ -326,14 +400,22 @@ static std::shared_ptr<const ProjectSnapshot> readProject(const QString &root, b
         if (!xml && !path.endsWith(".txt", Qt::CaseInsensitive))
             continue;
         QFile file(absolute);
-        if (it.fileInfo().size() > 16 * 1024 * 1024 || !file.open(QIODevice::ReadOnly))
+        if (it.fileInfo().size() > 16 * 1024 * 1024) {
+            disk->unread.insert(path, tr("超过 16 MiB"));
             continue;
+        }
+        if (!file.open(QIODevice::ReadOnly)) {
+            disk->unread.insert(path, tr("无法读取：%1").arg(file.errorString()));
+            continue;
+        }
         const auto bytes = file.readAll();
         QStringDecoder decoder(QStringConverter::encodingForData(bytes).value_or(QStringConverter::Utf8),
                                QStringConverter::Flag::Stateless);
         QString source = decoder.decode(bytes);
-        if (decoder.hasError())
+        if (decoder.hasError()) {
+            disk->unread.insert(path, tr("不是有效的 UTF-8 或带 BOM 的 Unicode 文本"));
             continue;
+        }
         if (reuse) {
             const auto old = previous->parsed.constFind(path);
             if (old != previous->parsed.cend() && !old->malformed && old->source == source) {
@@ -349,14 +431,113 @@ static std::shared_ptr<const ProjectSnapshot> readProject(const QString &root, b
     return disk;
 }
 
+namespace {
+// 只登记边，不递归展开。共享引用和循环调用均保留。
+void connectReferences(const GameIndex &index, GameResource &doc)
+{
+    const auto &names = index.disk->names;
+    for (auto &e : doc.elements) {
+        if (!e.target.isEmpty() || e.reference.isEmpty() || (e.expected == ResourceKind::Faction && e.tag != "Faction"))
+            continue;
+        const auto target = QDir::cleanPath(QDir::fromNativeSeparators(e.reference));
+        if (target == ".." || target.startsWith("../") || QDir::isAbsolutePath(target)) {
+            doc.issues.append({e.line, "reference.outside", tr("引用超出扩展目录：%1").arg(e.reference)});
+            continue;
+        }
+        const auto actual = names.value(target.toCaseFolded());
+        if (actual.isEmpty()) {
+            doc.issues.append({e.line, "reference.missing", tr("未找到引用：%1").arg(e.reference)});
+            continue;
+        }
+        e.target = actual;
+        doc.edges.append(actual);
+        const auto found = index.files.constFind(actual);
+        if (e.expected == ResourceKind::Other || (found != index.files.cend() && found->kind == e.expected))
+            continue;
+        const auto reason = found == index.files.cend() ? index.disk->unread.value(actual) : QString();
+        if (!reason.isEmpty())
+            doc.issues.append({e.line, "reference.unchecked", tr("无法检查引用：%1，%2").arg(actual, reason)});
+        else if (found == index.files.cend() || !found->malformed)
+            doc.issues.append({e.line, "reference.type", tr("引用类型不符：%1").arg(actual)});
+        else
+            doc.issues.append({e.line, "reference.malformed", tr("引用的文件有语法错误：%1").arg(actual)});
+    }
+}
+
+// 分析单个文件。只读取其他文件的类型、是否有语法错误和 ID，不依赖它们的分析结果。
+void analyse(const GameIndex &index, const QString &path, GameResource &doc)
+{
+    Content::resolve(index, doc);
+    if (index.disk->pathfinder) PathfinderAdapter::resolve(index, doc);
+    connectReferences(index, doc);
+    indexDefinitions(index, path, doc);
+    diagnose(index, path, doc);
+}
+
+// 其他文件会用到的部分。这些内容不变时，修改一个文件不影响其他文件的分析结果。
+bool alike(const GameResource &a, const GameResource &b)
+{
+    if (a.kind != b.kind || a.malformed != b.malformed || a.elements.isEmpty() != b.elements.isEmpty()) return false;
+    if (a.elements.isEmpty() || (a.kind != ResourceKind::Computer && a.kind != ResourceKind::Faction)) return true;
+    return a.elements.first().attributes.value("id") == b.elements.first().attributes.value("id");
+}
+
+// 沿用上次的分析结果，只处理内容变化的文件。index.files 传入时为未分析的内容，不满足条件时保持原样。
+bool reuse(GameIndex &index, const GameIndex &previous)
+{
+    if (previous.disk != index.disk || previous.files.size() != index.files.size()) return false;
+    QStringList changed;
+    auto old = previous.files.cbegin();
+    for (auto it = index.files.cbegin(); it != index.files.cend(); ++it, ++old) {
+        if (it.key() != old.key()) return false;
+        if (!it->malformed && !old->malformed && it->kind == old->kind && it->digest == old->digest) continue;
+        if (!alike(it.value(), old.value())) return false;
+        changed.append(it.key());
+    }
+    auto fresh = std::exchange(index.files, previous.files);
+    index.computers = previous.computers;
+    index.factions = previous.factions;
+    index.callers = previous.callers;
+    for (const auto &path : std::as_const(changed)) {
+        auto &doc = index.files[path];
+        // 计算机和阵营的 ID 检查结果取决于载入顺序，内容未变，直接带入。
+        QList<GameIssue> ids;
+        for (const auto &issue : std::as_const(doc.issues))
+            if (issue.code == "id.missing" || issue.code == "id.duplicate") ids.append(issue);
+        for (const auto &target : std::as_const(doc.edges)) {
+            auto [at, end] = index.callers.equal_range(target);
+            while (at != end && at.value() != path) ++at;
+            if (at != end) index.callers.erase(at);
+        }
+        doc = fresh.take(path);
+        for (auto &issue : ids) {
+            issue.line = doc.elements.isEmpty() ? 1 : doc.elements.first().line;
+            doc.issues.append(issue);
+        }
+    }
+    for (const auto &path : std::as_const(changed)) {
+        auto doc = index.files.value(path);
+        analyse(index, path, doc);
+        for (const auto &target : std::as_const(doc.edges)) {
+            auto [at, end] = index.callers.equal_range(target);
+            while (at != end && at.value() < path) ++at;
+            index.callers.insert(at, target, path);
+        }
+        index.files.insert(path, std::move(doc));
+    }
+    return true;
+}
+}
+
 GameIndex VanillaAdapter::scan(const QString &root, const QMap<QString, QByteArray> &buffers,
-                               std::shared_ptr<const ProjectSnapshot> disk, bool pf, bool refresh)
+                               std::shared_ptr<const ProjectSnapshot> disk, bool pf, bool refresh,
+                               const QString &definitionRoot, const GameIndex *previous)
 {
     GameIndex index;
     if (root.isEmpty())
         return index;
     if (disk && disk->pathfinder != pf) disk.reset();
-    index.disk = disk && !refresh ? disk : readProject(root, pf, disk.get());
+    index.disk = disk && !refresh ? disk : readProject(root, pf, disk.get(), definitionRoot.isEmpty() ? root : definitionRoot);
     index.files = index.disk->parsed;
     const auto &names = index.disk->names;
     for (const auto &[key, bytes] : buffers.asKeyValueRange()) {
@@ -394,33 +575,42 @@ GameIndex VanillaAdapter::scan(const QString &root, const QMap<QString, QByteArr
         if (!decoder.hasError())
             index.files.insert(path,Content::script("HackScripts/" + path,text));
     }
-    Content::resolve(index);
-    if (pf) PathfinderAdapter::resolve(index);
-    // 只登记边，不递归展开。共享引用和循环调用均保留。
-    for (auto [path, doc] : index.files.asKeyValueRange()) {
-        for (auto &e : doc.elements) {
-            if (!e.target.isEmpty() || e.reference.isEmpty() || (e.expected == ResourceKind::Faction && e.tag != "Faction"))
-                continue;
-            const auto target = QDir::cleanPath(QDir::fromNativeSeparators(e.reference));
-            if (target == ".." || target.startsWith("../") || QDir::isAbsolutePath(target)) {
-                doc.issues.append({e.line, tr("引用超出扩展目录：%1").arg(e.reference)});
-                continue;
-            }
-            const auto actual = names.value(target.toCaseFolded());
-            if (actual.isEmpty()) {
-                doc.issues.append({e.line, tr("未找到引用：%1").arg(e.reference)});
-                continue;
-            }
-            e.target = actual;
-            index.callers.insert(actual, path);
-            const auto found = index.files.constFind(actual);
-            if (e.expected != ResourceKind::Other &&
-                (found == index.files.cend() || found->kind != e.expected))
-                doc.issues.append({e.line, tr("引用类型不符：%1").arg(actual)});
+    if (!previous || refresh || !reuse(index, *previous)) {
+        Content::catalog(index);
+        for (auto [path, doc] : index.files.asKeyValueRange())
+            analyse(index, path, doc);
+        // 倒序插入，同一目标的引用按路径升序排列。
+        for (auto it = index.files.cend(); it != index.files.cbegin();) {
+            --it;
+            for (const auto &target : it->edges) index.callers.insert(target, it.key());
         }
     }
-    indexDefinitions(index);
+    for (auto [path, reason] : index.disk->unread.asKeyValueRange())
+        if (path.endsWith(".xml", Qt::CaseInsensitive) && !buffers.contains(path.toCaseFolded()))
+            index.reports.append({path, 1, "file.unchecked", tr("未检查此文件：%1").arg(reason)});
+    for (const auto &message : index.disk->definitions.warnings)
+        index.reports.append({{}, 1, "definitions.invalid", tr("定义库 · ") + message});
+    for (const auto &doc : std::as_const(index.files)) index.reports += doc.gaps;
     diagnose(index);
     return index;
+}
+
+bool isError(const QString &code)
+{
+    static const QSet<QString> errors{
+        "xml.syntax", "delay.invalid", "delay.negative", "extension.name-missing", "extension.faction-missing",
+        "reference.outside", "reference.type", "reference.malformed", "theme.missing", "id.ambiguous",
+        "nodes.no-computer", "message.empty", "function.missing", "condition.target-missing"
+    };
+    return errors.contains(code);
+}
+
+QList<GameIndex::Report> GameIndex::findings() const
+{
+    QList<Report> result;
+    for (auto [path, doc] : files.asKeyValueRange())
+        for (const auto &issue : doc.issues)
+            result.append({path, issue.line, issue.code, issue.message});
+    return result + reports;
 }
 }

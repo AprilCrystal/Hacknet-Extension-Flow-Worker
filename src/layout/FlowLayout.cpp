@@ -12,6 +12,14 @@ QString tr(const char *s) { return QCoreApplication::translate("FlowLayout", s);
 QString fileName(const QString &path) { return QFileInfo(path).fileName(); }
 QString timeLabel(double seconds) { return QString("+%1 s").arg(seconds, 0, 'g', 6); }
 
+QString flagList(const QString &text)
+{
+    QStringList names;
+    for (const auto &part : text.split(',', Qt::SkipEmptyParts))
+        if (!part.trimmed().isEmpty()) names << part.trimmed();
+    return names.join(", ");
+}
+
 constexpr int kMaxItems = 1600;
 constexpr int kMaxDepth = 48;
 constexpr int kWidth = 174;
@@ -23,7 +31,16 @@ struct Timeline
     FlowSection &section;
     QList<QString> &loads;
     QMap<QString, int> ancestors;
+    // 展开过程中读取过的文件，用于判断结果能否沿用。
+    QHash<QString, GameResource> *uses = nullptr;
 
+    const GameResource *look(const QString &path)
+    {
+        const auto found = index.files.constFind(path);
+        const auto *doc = found == index.files.cend() ? nullptr : &found.value();
+        if (uses) uses->insert(path, doc ? *doc : GameResource{});
+        return doc;
+    }
 
     int add(FlowKind kind, const QString &title, const QString &detail,
             const QString &path, const GameElement &e, double time, int parent)
@@ -40,9 +57,9 @@ struct Timeline
             tip += "\nRank " + QString(value > 0 ? "+" : "") + QString::number(value);
         }
         if (!e.target.isEmpty()) {
-            const auto target = index.files.constFind(e.target);
+            const auto *target = look(e.target);
             tip += "\n→ " + e.target;
-            if (target != index.files.cend()) tip += "\n" + target->source.left(260).simplified();
+            if (target) tip += "\n" + target->source.left(260).simplified();
         }
         if (!e.plugin.isEmpty())
             tip += "\nPF · " + e.plugin;
@@ -50,7 +67,15 @@ struct Timeline
             tip += "\n" + e.text.left(500);
         section.nodes.append({kind, title, detail, path, e.line, time,
                               QRectF(0, 32, kWidth, 48), tip, e.ordinal});
-        section.nodes.last().mod = !e.plugin.isEmpty();
+        auto &node = section.nodes.last();
+        node.mod = !e.plugin.isEmpty();
+        node.owner = e.parent;
+        if (e.role == Role::Condition || e.role == Role::Trigger) {
+            node.phrase = conditionText(e, &node.clause);
+        } else if (kind != FlowKind::File && kind != FlowKind::Missing) {
+            node.summary = entrySummary(e);
+            node.delay = e.delay;
+        }
         if (parent >= 0)
             section.edges.append({parent, id});
         return id;
@@ -64,8 +89,8 @@ struct Timeline
             add(FlowKind::Missing, tr("未找到引用"), e.reference, path, e, time, parent);
             return;
         }
-        const auto found = index.files.constFind(e.target);
-        if (found == index.files.cend() || (e.expected != ResourceKind::Other && found->kind != e.expected)) {
+        const auto *found = look(e.target);
+        if (!found || (e.expected != ResourceKind::Other && found->kind != e.expected)) {
             add(FlowKind::Missing, tr("无法解析目标"), e.target, path, e, time, parent);
             return;
         }
@@ -93,14 +118,16 @@ struct Timeline
             return;
         }
         const int file = add(FlowKind::File, fileName(e.target), timeLabel(time), e.target, {}, time, parent);
+        section.nodes[file].expanded = true;
         ancestors.insert(e.target, file);
-        expand(e.target, found.value(), file, time);
+        expand(e.target, *found, file, time);
         ancestors.remove(e.target);
     }
 
     void expand(const QString &target, const GameResource &doc, int file, double time)
     {
         int condition = file;
+        QList<QList<int>> runs;
         for (const auto &child : doc.elements) {
             if (section.nodes.size() >= kMaxItems) {
                 section.truncated = true;
@@ -118,7 +145,25 @@ struct Timeline
                 condition = add(FlowKind::Condition, child.tag, child.attributes.values().join(" · "),
                                 target, child, time, file);
             } else if (child.role == Role::Action) {
+                if (runs.isEmpty())
+                    runs.append(QList<int>{});
+                runs.last().append(section.nodes.size());
                 actionChain(target, child, condition, time);
+            }
+            if (child.role == Role::Trigger || child.role == Role::Condition)
+                runs.append(QList<int>{});
+        }
+        for (const auto &run : std::as_const(runs)) {
+            if (run.size() < 2)
+                continue;
+            for (int i = 0; i < run.size(); ++i) {
+                for (int id : {run.at(i), run.at(i) + 1}) {
+                    auto &node = section.nodes[qMin(id, int(section.nodes.size()) - 1)];
+                    if (id != run.at(i) && node.kind != FlowKind::Trigger)
+                        continue;
+                    node.order = i + 1;
+                }
+                section.nodes[run.at(i)].tooltip += tr("\n同一条件内第 %1 条，按 XML 顺序").arg(i + 1);
             }
         }
     }
@@ -152,8 +197,9 @@ struct Timeline
             const auto root = add(FlowKind::Event, name, detail, path, e, 0, 0);
             if (index.disk && index.disk->pathfinder && e.tag == "StartingActions")
                 section.nodes[root].tooltip += tr("\nPF · 新开局在节点加载后执行，读档时跳过");
-            if (e.role == Role::Command || e.tag == "StartingActions" || e.tag == "Faction")
+            if (e.role == Role::Command || e.role == Role::Entry || e.tag == "Faction")
                 follow(path, e, root, 0);
+            return root;
         };
         for (const auto &e : doc.elements) {
             if (e.tag == "Faction" && e.expected == ResourceKind::Faction)
@@ -162,6 +208,18 @@ struct Timeline
                 group(e, e.tag, e.text);
             if (e.role == Role::Command && e.tag == "missionStart")
                 group(e, e.tag, e.text);
+        }
+        for (const auto &e : doc.elements) {
+            if (e.tag != "ActionsToRunOnSequencerStart" || e.role != Role::Entry || e.reference.trimmed().isEmpty())
+                continue;
+            QString flag;
+            for (const auto &other : doc.elements)
+                if (other.parent == e.parent && other.tag == "SequencerFlagRequiredForStart")
+                    flag = other.text.trimmed();
+            // 何时运行由玩家决定，单独成组，组内时间从启动时算起。
+            const int root = group(e, tr("Sequencer 启动"), flag.isEmpty() ? tr("由玩家触发") : "Flag · " + flag);
+            section.nodes[root].tooltip += tr("\n玩家运行 ExtensionSequencer 时触发，无法推断相对流程的时刻") +
+                (flag.isEmpty() ? QString() : tr("\n需要先具有 Flag %1").arg(flag));
         }
         if (doc.kind == ResourceKind::Mission) {
             for (const auto &e : doc.elements) {
@@ -190,21 +248,81 @@ struct Timeline
     }
 };
 
+// 末尾任务的终点是结束命令触发的最后一个延迟动作。没有延迟动作时，结束命令本身即为终点。
+void markFinish(FlowSection &s)
+{
+    const auto parents = s.parents();
+    int end = -1, goals = -1;
+    for (int i = 1; i < s.nodes.size(); ++i) {
+        if (parents.at(i) || s.nodes.at(i).kind != FlowKind::Event)
+            continue;
+        if (s.nodes.at(i).title == "missionEnd") end = i;
+        else if (goals < 0 && s.nodes.at(i).title.startsWith(tr("任务目标"))) goals = i;
+    }
+    int finish = end < 0 ? goals : end;
+    if (finish < 0)
+        return;
+    bool uncertain = false;
+    if (end >= 0) {
+        QList<bool> reached(s.nodes.size(), false);
+        reached[end] = true;
+        for (int i = end + 1; i < s.nodes.size(); ++i) {
+            if (!reached.at(parents.at(i)))
+                continue;
+            const auto &n = s.nodes.at(i);
+            // 其他条件何时满足无法静态判断，不参与计算。
+            if (n.kind == FlowKind::Condition && n.title != "Instantly") {
+                uncertain = true;
+                continue;
+            }
+            reached[i] = true;
+            if (n.kind == FlowKind::Trigger && n.seconds >= s.nodes.at(finish).seconds)
+                finish = i;
+        }
+    }
+    auto &node = s.nodes[finish];
+    node.finish = true;
+    node.tooltip += tr("\n末尾任务的终点") + (uncertain ? tr("。结束命令还挂载了其他条件，满足后可能更晚结束") : QString());
+}
+
 // Rebuild chain partitions in traversal order. The trigger of a delayed
 // action belongs to its mount, including when that mount starts a new group.
-void partition(FlowSection &s, const QJsonObject &names, const GameIndex &index)
+void partition(FlowSection &s, const QJsonObject &layout, const GameIndex &index)
 {
+    const auto names = layout.value("groups").toObject(), shifts = layout.value("shifts").toObject();
     const auto owner = index.files.value(s.path).uuid;
-    auto view = [&](FlowNode &node, int repeat) {
+    const auto scope = owner.isEmpty() ? s.path : owner;
+    auto object = [&](const FlowNode &node) {
         auto doc = index.files.constFind(node.path);
-        if (doc == index.files.cend() || node.ordinal < 0 || node.ordinal >= doc->elements.size()) return QString();
-        const auto id = doc->elements.at(node.ordinal).uuid;
-        if (id.isEmpty()) return QString();
-        const auto scope = owner.isEmpty() ? s.path : owner;
-        return QUuid::createUuidV5(QUuid(id),scope + "|" + QString::number(int(node.kind)) + "|" +
-                                   QString::number(repeat)).toString(QUuid::WithoutBraces);
+        return doc == index.files.cend() || node.ordinal < 0 || node.ordinal >= doc->elements.size()
+            ? QString() : doc->elements.at(node.ordinal).uuid;
     };
-    if (!s.nodes.isEmpty()) s.nodes[0].viewId = view(s.nodes[0],0);
+    auto derive = [](const QString &id, const QString &name) {
+        return QUuid::createUuidV5(QUuid(id), name).toString(QUuid::WithoutBraces);
+    };
+    auto annotate = [&](FlowNode &node, const FlowNode *parent) {
+        if (parent && parent->path == node.path && parent->ordinal == node.ordinal) return;
+        const auto doc = index.files.constFind(node.path);
+        if (doc == index.files.cend() || node.ordinal < 0 || node.ordinal >= doc->elements.size()) return;
+        const auto &e = doc->elements.at(node.ordinal);
+        node.note = e.note + (e.note.isEmpty() || e.groupNote.isEmpty() ? QString() : QString("\n")) + e.groupNote;
+        if (!node.note.isEmpty()) node.tooltip += tr("\n注释 · ") + node.note.left(800);
+    };
+    QMap<QString, int> twins;
+    auto identify = [&](FlowNode &node, const QString &parent, int repeat) {
+        const auto id = object(node);
+        if (id.isEmpty()) return;
+        const auto kind = QString::number(int(node.kind));
+        node.object = kind + "|" + id;
+        node.priorId = derive(id, scope + "|" + kind + "|" + QString::number(repeat));
+        const auto name = (parent.isEmpty() ? scope : parent) + "|" + kind;
+        const int twin = twins[id + "|" + name]++;
+        node.viewId = derive(id, twin ? name + "|" + QString::number(twin) : name);
+    };
+    if (!s.nodes.isEmpty()) {
+        identify(s.nodes[0], {}, 0);
+        annotate(s.nodes[0], nullptr);
+    }
     QList<int> parents(s.nodes.size(), 0);
     for (const auto &edge : s.edges)
         if (!edge.loop)
@@ -220,8 +338,10 @@ void partition(FlowSection &s, const QJsonObject &names, const GameIndex &index)
         auto prefix = QString("%1|%2|%3|%4").arg(s.path, n.path).arg(n.ordinal).arg(int(n.kind));
         const int repeat = repeats[prefix]++;
         n.legacyKey = prefix + "|" + QString::number(repeat);
-        n.viewId = view(n,repeat);
-        n.key = n.viewId.isEmpty() || names.contains(n.legacyKey) ? n.legacyKey : n.viewId;
+        identify(n, parents[i] ? parent.viewId : QString(), repeat);
+        annotate(n, &parent);
+        n.key = n.viewId.isEmpty() || names.contains(n.legacyKey) ? n.legacyKey
+            : names.contains(n.viewId) || !names.contains(n.priorId) ? n.viewId : n.priorId;
         if (!parents[i] || (n.kind != FlowKind::Trigger && names.contains(n.key))) {
             n.group = members.size();
             members.append(QList<int>{});
@@ -232,7 +352,8 @@ void partition(FlowSection &s, const QJsonObject &names, const GameIndex &index)
             n.group = parent.group;
         }
         members[n.group].append(i);
-        n.seconds -= bases.at(n.group);
+        n.base = bases.at(n.group);
+        n.seconds -= n.base;
         if (n.kind == FlowKind::Mounted)
             n.detail = tr("已挂载  ·  %1").arg(timeLabel(n.seconds));
         else if (n.kind == FlowKind::Trigger)
@@ -309,14 +430,43 @@ void partition(FlowSection &s, const QJsonObject &names, const GameIndex &index)
                 current = up;
             }
         }
-        const double h = 24 + rows * 76;
+        double h = 24 + rows * 76;
+        for (int i : ids) {
+            auto &n = s.nodes[i];
+            // 触发点始终与挂载点同行。首行是分组边界，不能越过。
+            const auto &anchor = n.kind == FlowKind::Trigger ? s.nodes.at(parents.at(i)) : n;
+            const double wanted = shifts.value(shifts.contains(anchor.viewId) ? anchor.viewId : anchor.key).toDouble();
+            if (!wanted || !std::isfinite(wanted)) continue;
+            const double top = n.box.top();
+            n.box.moveTop(s.upward ? qBound(-20000., top + wanted, 32.) : qBound(32., top + wanted, 20000.));
+            n.shift = n.box.top() - top;
+            h = qMax(h, s.upward ? 128 - n.box.top() : n.box.bottom() + 16);
+        }
         s.groups.append(QRectF(left, s.upward ? 112 - h : 0, lanes.first().right + 58 - left, h));
         s.height = qMax(s.height, h);
         left = s.groups.last().right() + 22;
     }
 }
 
-void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, int> &placed, const GameIndex &index)
+// 分析未改动的文件共用同一份数据，比较地址即可。
+bool same(const GameResource &a, const GameResource &b)
+{
+    return a.kind == b.kind && a.malformed == b.malformed && a.uuid == b.uuid && a.elements.size() == b.elements.size() &&
+        a.elements.constData() == b.elements.constData() && a.source.constData() == b.source.constData();
+}
+
+QString cacheKey(const FlowSection &s) { return s.path + "|" + QString::number(int(s.nodes.first().kind)); }
+
+// 分组名称或位置调整发生变化的键。
+QSet<QString> changedKeys(const QJsonObject &a, const QJsonObject &b)
+{
+    QSet<QString> out;
+    for (auto it = a.begin(); it != a.end(); ++it) if (b.value(it.key()) != it.value()) out.insert(it.key());
+    for (auto it = b.begin(); it != b.end(); ++it) if (!a.contains(it.key())) out.insert(it.key());
+    return out;
+}
+
+void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, int> &placed, const GameIndex &index, FlowCache *cache)
 {
     QMap<int, int> incoming;
     QMultiMap<int, int> forward;
@@ -360,8 +510,40 @@ void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, in
             s.upward = s.lane == firstLane;
         }
     }
+    const auto spots = layout.value("spots").toObject();
     for (auto &s : out.sections)
-        partition(s, layout.value("groups").toObject(),index);
+        if (const auto spot = spots.value(s.path).toObject(); !s.floating() && !spot.isEmpty())
+            s.offset = {spot.value("x").toDouble(), spot.value("y").toDouble()};
+    QSet<QString> touched;
+    if (cache) {
+        const auto groups = layout.value("groups").toObject(), shifts = layout.value("shifts").toObject();
+        touched = changedKeys(cache->groups, groups) + changedKeys(cache->shifts, shifts);
+        cache->groups = groups;
+        cache->shifts = shifts;
+    }
+    for (auto &s : out.sections) {
+        const auto entry = cache && !s.floating() ? cache->entries.find(cacheKey(s)) : QHash<QString, FlowCache::Entry>::iterator();
+        if (!cache || s.floating() || entry == cache->entries.end()) {
+            partition(s, layout, index);
+            continue;
+        }
+        auto &ready = entry->ready;
+        const bool finish = std::any_of(s.nodes.cbegin(), s.nodes.cend(), [](const auto &n) { return n.finish; });
+        const bool valid = !ready.nodes.isEmpty() && entry->finish == finish && ready.upward == s.upward &&
+            (touched.isEmpty() || std::none_of(ready.nodes.cbegin(), ready.nodes.cend(), [&](const auto &n) {
+                return touched.contains(n.viewId) || touched.contains(n.priorId) || touched.contains(n.legacyKey); }));
+        if (!valid) {
+            partition(s, layout, index);
+            ready = s;
+            entry->finish = finish;
+            continue;
+        }
+        s.nodes = ready.nodes;
+        s.groups = ready.groups;
+        s.groupNames = ready.groupNames;
+        s.groupKeys = ready.groupKeys;
+        s.height = ready.height;
+    }
 
     const auto joins = layout.value("joins").toObject();
     for (auto [source, value] : joins.asKeyValueRange()) {
@@ -370,11 +552,8 @@ void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, in
         if (a < 1 || b < 1 || a == b)
             continue;
         const auto &dest = out.sections.at(b);
-        int target = 0;
-        const auto key = join.value("node").toString();
-        while (target < dest.nodes.size() && dest.nodes.at(target).key != key && dest.nodes.at(target).legacyKey != key && dest.nodes.at(target).viewId != key)
-            ++target;
-        if (target == dest.nodes.size())
+        const int target = dest.find(join.value("node").toString());
+        if (target < 0)
             continue;
         bool found = false;
         for (auto &e : out.routes) {
@@ -386,7 +565,211 @@ void organize(FlowLayout &out, const QJsonObject &layout, const QMap<QString, in
         if (!found)
             out.routes.append({a, b, false, true, target, true});
     }
+    const auto links = layout.value("links").toObject();
+    for (auto [id, value] : links.asKeyValueRange()) {
+        const auto link = value.toObject();
+        auto end = [&](const char *name) {
+            const auto point = link.value(QLatin1String(name)).toObject();
+            const int section = placed.value(point.value("section").toString(), -1);
+            return QPair<int,int>(section, section < 0 ? -1 : out.sections.at(section).find(point.value("node").toString()));
+        };
+        const auto from = end("from"), to = end("to");
+        if (from.second < 0 || to.second < 0)
+            out.lostLinks.append(id.toString());
+        else
+            out.links.append({id.toString(), from.first, from.second, to.first, to.second});
+    }
 }
+}
+
+QString conditionText(const GameElement &e, QString *extra)
+{
+    const auto &a = e.attributes;
+    const auto target = a.value("target").trimmed();
+    const auto place = target.isEmpty() ? QString("?") : target;
+    const auto flags = flagList(a.value("requiredFlags"));
+    QStringList more;
+    QString text;
+    if (a.value("needsMissionComplete").compare("true", Qt::CaseInsensitive) == 0) more << tr("任务完成后");
+    if (e.role == Role::Trigger) {
+        text = "Rank ≥ " + a.value("ValueRequired");
+        if (const auto names = flagList(a.value("Flags")); !names.isEmpty()) more << tr("且有标记 %1").arg(names);
+    } else if (e.tag == "Instantly") {
+        text = tr("立即");
+    } else if (e.tag == "HasFlags") {
+        text = tr("有标记 %1 时").arg(flags.isEmpty() ? QString("?") : flags);
+    } else if (e.tag == "DoesNotHaveFlags") {
+        const auto names = flagList(a.value("Flags"));
+        text = tr("没有标记 %1 时").arg(names.isEmpty() ? QString("?") : names);
+    } else if (e.tag == "OnConnect" || e.tag == "OnAdminGained" || e.tag == "OnDisconnect") {
+        if (e.tag == "OnConnect") text = tr("连接到 %1 时").arg(place);
+        else if (e.tag == "OnAdminGained") text = tr("取得 %1 的权限时").arg(place);
+        else text = target.isEmpty() || target.compare("NONE", Qt::CaseInsensitive) == 0 ? tr("断开任意节点时") : tr("断开 %1 时").arg(place);
+        if (!flags.isEmpty()) more << tr("且有标记 %1").arg(flags);
+    } else {
+        text = e.tag;
+        for (const auto &value : a)
+            if (!value.isEmpty()) more << value;
+    }
+    if (extra) *extra = more.join(" · ");
+    return text;
+}
+
+QString entrySummary(const GameElement &e)
+{
+    const auto &a = e.attributes;
+    const auto text = e.text.left(200).simplified();
+    if (e.role == Role::Script || e.role == Role::Command || e.role == Role::Next || e.role == Role::Entry || e.tag == "Faction") {
+        const auto value = a.value("val");
+        return value.isEmpty() || value == "1" ? text : text + "  ×" + value;
+    }
+    if (e.tag == "AddIRCMessage") return a.value("Author") + (a.value("Author").isEmpty() ? "" : "：") + text;
+    if (e.tag == "RunFunction") {
+        const auto value = a.value("FunctionValue");
+        return a.value("FunctionName") + (value.isEmpty() || value == "0" ? QString() : "  " + value);
+    }
+    // 目标写在最前，时间在时间轴上已经可见。
+    QStringList parts;
+    static const QStringList first{"target", "Target", "TargetComp", "SourceComp", "DestComp", "MissionName", "MissionFilepath", "Filepath"};
+    static const QStringList skip{"Delay", "DelayHost", "type"};
+    for (const auto &key : first)
+        if (!a.value(key).isEmpty()) parts << a.value(key);
+    for (auto [key, value] : a.asKeyValueRange())
+        if (!first.contains(key) && !skip.contains(key) && !value.isEmpty()) parts << value;
+    if (!text.isEmpty()) parts << text;
+    return parts.join("  ").left(200).simplified();
+}
+
+QList<int> FlowSection::parents() const
+{
+    QList<int> result(nodes.size(), 0);
+    for (const auto &edge : edges)
+        if (!edge.loop)
+            result[edge.to] = edge.from;
+    return result;
+}
+
+QRectF FlowSection::extent(bool folded) const
+{
+    QRectF box = nodes.first().box;
+    if (!folded)
+        for (const auto &group : groups) box |= group;
+    return box;
+}
+
+// 空键表示标题节点。
+int FlowSection::find(const QString &key) const
+{
+    if (key.isEmpty())
+        return 0;
+    for (int i = 0; i < nodes.size(); ++i)
+        if (nodes.at(i).key == key || nodes.at(i).legacyKey == key || nodes.at(i).viewId == key)
+            return i;
+    // 旧标识按出现次序编号，只在没有更可靠的匹配时使用。
+    for (int i = 0; i < nodes.size(); ++i)
+        if (nodes.at(i).priorId == key)
+            return i;
+    return -1;
+}
+
+QStringList FlowSection::chain(int node) const
+{
+    QStringList result;
+    const auto from = parents();
+    for (int at = node; at >= 0; at = at ? from.at(at) : -1)
+        result.append(nodes.at(at).object);
+    return result;
+}
+
+QJsonObject FlowLayout::anchor(QJsonObject layout, bool *moved) const
+{
+    if (moved) *moved = false;
+    if (!stale.isEmpty())
+        return layout;
+    struct Spot { int section, node; };
+    const auto saved = layout.value("anchors").toObject();
+    QJsonObject anchors;
+    auto locate = [&](const QString &key, const QString &section) {
+        for (int i = 0; i < sections.size(); ++i)
+            if (section.isEmpty() || sections.at(i).path == section)
+                if (const int node = sections.at(i).find(key); node >= 0)
+                    return Spot{i, node};
+        return Spot{-1, -1};
+    };
+    // 返回锚点现在的位置。找不到或不唯一时保留原记录，交给用户重新关联。
+    auto resolve = [&](const QString &key, const QString &section) {
+        auto spot = key.isEmpty() ? Spot{-1, -1} : locate(key, section);
+        if (spot.section < 0 && !key.isEmpty()) {
+            const auto wanted = saved.value(key).toVariant().toStringList();
+            int best = 0;
+            bool tie = false;
+            for (int i = 0; !wanted.isEmpty() && !wanted.first().isEmpty() && i < sections.size(); ++i) {
+                if (sections.at(i).floating())
+                    continue;
+                for (int j = 1; j < sections.at(i).nodes.size(); ++j) {
+                    if (sections.at(i).nodes.at(j).object != wanted.first())
+                        continue;
+                    const auto chain = sections.at(i).chain(j);
+                    int score = 0;
+                    while (score < chain.size() && score < wanted.size() && chain.at(score) == wanted.at(score))
+                        ++score;
+                    if (score > best) {
+                        best = score;
+                        spot = {i, j};
+                        tie = false;
+                    } else if (score == best) {
+                        tie = true;
+                    }
+                }
+            }
+            if (tie) spot = {-1, -1};
+            if (spot.section >= 0 && moved) *moved = true;
+        }
+        if (spot.section < 0) {
+            if (saved.contains(key)) anchors[key] = saved.value(key);
+            return spot;
+        }
+        if (const auto &n = sections.at(spot.section).nodes.at(spot.node); spot.node && !n.viewId.isEmpty())
+            anchors[n.viewId] = QJsonArray::fromStringList(sections.at(spot.section).chain(spot.node));
+        return spot;
+    };
+    auto name = [&](Spot spot) {
+        const auto &n = sections.at(spot.section).nodes.at(spot.node);
+        return spot.node ? n.viewId.isEmpty() ? n.key : n.viewId : QString();
+    };
+    for (const QString area : {"groups", "shifts"}) {
+        auto entries = layout.value(area).toObject();
+        for (const auto &key : entries.keys()) {
+            const auto spot = resolve(key, {});
+            if (spot.section < 0 || !spot.node) continue;
+            const auto next = name(spot);
+            if (next == key || entries.contains(next)) continue;
+            entries[next] = entries.take(key);
+        }
+        if (!entries.isEmpty()) layout[area] = entries;
+    }
+    auto point = [&](QJsonObject at) {
+        const auto key = at.value("node").toString();
+        if (key.isEmpty()) return at;
+        if (const auto spot = resolve(key, at.value("section").toString()); spot.section >= 0) {
+            at["section"] = sections.at(spot.section).path;
+            at["node"] = name(spot);
+        }
+        return at;
+    };
+    auto joins = layout.value("joins").toObject();
+    for (const auto &key : joins.keys()) joins[key] = point(joins.value(key).toObject());
+    if (!joins.isEmpty()) layout["joins"] = joins;
+    auto links = layout.value("links").toObject();
+    for (const auto &key : links.keys()) {
+        auto link = links.value(key).toObject();
+        for (const QString end : {"from", "to"}) link[end] = point(link.value(end).toObject());
+        links[key] = link;
+    }
+    if (!links.isEmpty()) layout["links"] = links;
+    if (anchors.isEmpty()) layout.remove("anchors");
+    else layout["anchors"] = anchors;
+    return layout;
 }
 
 FlowLayout FlowLayout::resource(const GameIndex &index, const QString &path, const QJsonObject &layout)
@@ -417,16 +800,18 @@ FlowLayout FlowLayout::resource(const GameIndex &index, const QString &path, con
         const bool multiple = std::count_if(it->elements.cbegin(),it->elements.cend(),
             [](const auto &e){ return e.role == Role::Condition || e.role == Role::Trigger; }) > 1;
         const int file = multiple ? timeline.add(FlowKind::File,root.tag,tr("条件入口"),path,root,0,0) : 0;
+        s.nodes[file].expanded = true;
         timeline.expand(path,it.value(),file,0);
     }
-    partition(s,layout.value("groups").toObject(),index);
+    partition(s,layout,index);
     flow.sections.append(s);
     return flow;
 }
 
-FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout)
+FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout, FlowCache *cache)
 {
     FlowLayout out;
+    QHash<QString, FlowCache::Entry> entries;
     QString entry;
     for (auto [path, doc] : index.files.asKeyValueRange())
         if (doc.kind == ResourceKind::Extension)
@@ -464,25 +849,59 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout)
         }
         const auto kind = start ? FlowKind::Start : visit.branch ? FlowKind::Branch : FlowKind::Mission;
         section.nodes.append({kind, title, detail, visit.path, 1, 0, QRectF(0, 0, 208, 84), visit.path + "\n" + detail});
-        Timeline{index, section, loads}.build(it.value());
+        const auto key = cacheKey(section);
+        const auto kept = cache ? cache->entries.constFind(key) : QHash<QString, FlowCache::Entry>::const_iterator();
+        if (cache && kept != cache->entries.cend() && std::all_of(kept->uses.keyValueBegin(), kept->uses.keyValueEnd(), [&](const auto &use) {
+                const auto now = index.files.constFind(use.first);
+                return same(now == index.files.cend() ? GameResource{} : now.value(), use.second);
+            })) {
+            section = kept->raw;
+            loads = kept->loads;
+            entries.insert(key, *kept);
+        } else {
+            FlowCache::Entry entry;
+            Timeline timeline{index, section, loads};
+            if (cache) timeline.uses = &entry.uses;
+            timeline.build(it.value());
+            if (cache) {
+                entry.uses.insert(visit.path, it.value());
+                entry.raw = section;
+                entry.loads = loads;
+                entries.insert(key, entry);
+            }
+        }
         for (const auto &load : loads)
             pending.append({load, id, true});
         out.sections.append(std::move(section));
     }
+    for (int i = 1; i < out.sections.size(); ++i) {
+        const auto &elements = index.files.constFind(out.sections.at(i).path)->elements;
+        const bool leads = std::any_of(out.routes.cbegin(), out.routes.cend(), [i](const auto &r) { return r.from == i; }) ||
+            std::any_of(elements.cbegin(), elements.cend(), [](const auto &e) {
+                return (e.role == Role::Next || e.role == Role::Branch) && !e.reference.isEmpty(); });
+        if (!leads)
+            markFinish(out.sections[i]);
+    }
+    // 未再出现的任务不保留。
+    if (cache) cache->entries = std::move(entries);
     const auto axes = layout.value("axes").toObject();
+    QHash<QString, QString> homes;
+    if (!axes.isEmpty()) {
+        QSet<QString> wanted;
+        for (const auto &axis : axes) wanted.insert(axis.toObject().value("uuid").toString());
+        wanted.remove({});
+        if (!wanted.isEmpty())
+            for (auto file = index.files.cbegin(); file != index.files.cend(); ++file)
+                for (const auto &e : file->elements)
+                    if (wanted.contains(e.uuid) && !homes.contains(e.uuid)) homes.insert(e.uuid, file.key());
+    }
     for (auto [id, value] : axes.asKeyValueRange()) {
         const auto axis = value.toObject();
         auto path = axis.value("path").toString();
         const auto wanted = axis.value("uuid").toString();
         const bool byId = !wanted.isEmpty() && !index.files.isEmpty() &&
             std::any_of(index.files.cbegin(),index.files.cend(),[](const auto &d){ return !d.uuid.isEmpty(); });
-        if (byId) {
-            for (auto [candidate,doc] : index.files.asKeyValueRange())
-                if (std::any_of(doc.elements.cbegin(),doc.elements.cend(),[&](const auto &e){return e.uuid == wanted;})) {
-                    path = candidate;
-                    break;
-                }
-        }
+        if (byId) path = homes.value(wanted, path);
         const auto file = index.files.constFind(path);
         if (file == index.files.cend())
             continue;
@@ -496,13 +915,15 @@ FlowLayout FlowLayout::build(const GameIndex &index, const QJsonObject &layout)
             section.offset = {axis.value("x").toDouble(), axis.value("y").toDouble()};
             section.nodes.append({FlowKind::Floating, e.tag, fileName(path), path, e.line, 0,
                                   QRectF(0, 0, 208, 84), tr("拖动标题移动整条游离轴"), e.ordinal});
+            // 组内编辑以所在的条件为轨道标题。
+            if (e.parent >= 0) section.nodes[0].phrase = conditionText(file->elements.at(e.parent), &section.nodes[0].clause);
             QList<QString> ignored;
             Timeline{index, section, ignored}.actionChain(path, e, 0, 0);
             out.sections.append(std::move(section));
             break;
         }
     }
-    organize(out, layout, placed, index);
+    organize(out, layout, placed, index, cache);
     return out;
 }
 }

@@ -8,7 +8,9 @@
         "val": "number"
       },
       "value": "function",
-      "description": "执行任务函数"
+      "description": "执行任务函数",
+      "order": 20,
+      "unique": true
     },
     {
       "tag": "missionEnd",
@@ -16,21 +18,51 @@
         "val": "number"
       },
       "value": "function",
-      "description": "执行任务函数"
+      "description": "执行任务函数",
+      "order": 30,
+      "unique": true
     },
     {
       "tag": "nextMission",
       "value": "mission",
-      "description": "下一任务的相对路径，终点可用 NONE"
+      "description": "下一任务的相对路径，终点可用 NONE",
+      "order": 40,
+      "unique": true
     },
     {
-      "tag": "branchMissions"
+      "tag": "branchMissions",
+      "order": 50,
+      "unique": true,
+      "description": "可以从同一封邮件进入的其他任务"
     },
     {
-      "tag": "goals"
+      "tag": "goals",
+      "order": 10,
+      "unique": true,
+      "description": "完成条件，全部满足后可以提交任务"
     },
     {
-      "tag": "email"
+      "tag": "email",
+      "order": 70,
+      "unique": true,
+      "content": "<sender></sender><subject></subject><body></body><attachments></attachments>",
+      "description": "任务邮件，也是合约的详细说明"
+    },
+    {
+      "tag": "posting",
+      "attributes": {
+        "title": "text",
+        "client": "text",
+        "target": "text",
+        "reqs": "flags",
+        "requiredRank": "number",
+        "difficulty": "number"
+      },
+      "description": "合约列表中显示的标题和说明",
+      "order": 60,
+      "unique": true,
+      "value": "body",
+      "template": "posting title=\"\""
     }
   ]
 }

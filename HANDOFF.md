@@ -28,7 +28,7 @@ Test-Path .\src\publishing\Publisher.cpp
 Test-Path .\M10-TODO.md
 ~~~
 
-交接版本应有 28 份 JSON 定义，三个路径检查均应为 True。若只看到 M8，检查分支、远端地址和提交。新克隆通常将远端命名为 `origin`，旧机的远端名为 `remote`。使用当前克隆实际名称。已有本地修改时先检查差异，避免用覆盖式操作同步。干净的旧克隆可用 `git pull --ff-only`。
+交接提交应有 28 份 JSON 定义，之后增加到 44 份，三个路径检查均应为 True。若只看到 M8，检查分支、远端地址和提交。新克隆通常将远端命名为 `origin`，旧机的远端名为 `remote`。使用当前克隆实际名称。已有本地修改时先检查差异，避免用覆盖式操作同步。干净的旧克隆可用 `git pull --ff-only`。
 
 **仓库已包含** C++ 源码、测试、C# 扫描器与夹具源码、Scintilla、Tree-sitter、XML 语法、Mono.Cecil.dll、原版和 PF 定义、部署与打包脚本、说明文档、`.agents/skills/frontend-design/`。第三方源文件直接入库，不需要额外初始化子模块。
 
@@ -181,6 +181,11 @@ try {
 | 流程图、连线、布局、缩放 | flowLayout、canvasInteraction、phaseWorkspace |
 | PF、Mod 和补全 | pathfinderRules、pathfinderCatalog、xmlAssistance、publishPathfinder |
 | 原版、预览、媒体 | vanillaIndex、vanillaCompatibility、contentEditing、previewSimulation、videoPreview |
+| 引用分析和流程缓存 | incrementalAnalysis、vanillaIndex、flowLayout、largeMap |
+| 流程图编辑、组内时间轴 | flowCreate、groupStage、newEntry |
+| 管理器、新建项目向导 | managers、projectSetup |
+| 游戏预览、节点地图 | gamePreview、netMap、previewSimulation |
+| 删除资源、终端 | deleteResources、terminalScreen、terminalPanel |
 | 项目、标签、窗口 | projectRoundTrip、nonDestructiveImport、fileTabs、tabCommands、workspaceSizing、controls、layoutRoundTrip |
 | 发布 | publishExtension、publishDialog、publishPathfinder、releaseSamples |
 
@@ -260,16 +265,24 @@ HEFW 仓库和游戏扩展项目是两套独立数据。若只继续开发编辑
 | 模块 | 入口 | 责任与修改提示 |
 |---|---|---|
 | 应用和工作台 | [main.cpp](src/app/main.cpp)、[MainWindow.cpp](src/ui/MainWindow.cpp) | 初始化 Fusion、FFmpeg、便携配置、命令行文件、Dock、项目树、发布窗口。保留现有控件 objectName 和布局兼容 |
+| 界面主题 | [Theme.h](src/ui/Theme.h)、[Theme.cpp](src/ui/Theme.cpp) | 全部颜色、字体、矢量图标、样式表和 Fusion 代理样式的唯一来源，画布与源码高亮也从此取色。新界面引用其中的名称，不写死色值，也不缓存颜色。`theme::apply` 在运行时更换颜色，控件专用样式用 `theme::style`，自绘内容监听 `notifier()->changed` |
+| 界面语言 | [Language.cpp](src/ui/Language.cpp)、[Text.h](src/game/Text.h)、[en.json](resources/en.json) | 中文即原文。新增文字用 `tr`，没有 QObject 的模块引用 Text.h。同时在 en.json 补译文，否则 language 测试失败 |
 | 项目和身份 | [Project.cpp](src/project/Project.cpp)、[Identity.cpp](src/project/Identity.cpp) | 新建、导入、切换目标、文档匹配、对象身份和身份文件并发保护 |
-| 标签和事务 | [FileTabs.cpp](src/ui/FileTabs.cpp)、[Workspace.cpp](src/ui/Workspace.cpp) | 文件与独立时间轴、分屏、图形修改写入、项目级撤销、布局 JSON |
+| 标签和事务 | [FileTabs.cpp](src/ui/FileTabs.cpp)、[Workspace.cpp](src/ui/Workspace.cpp) | 文件与独立时间轴、分屏、图形修改写入、项目级撤销、布局 JSON、资源移动（`moveResource`） |
+| 搜索和重命名 | [SearchPanel.cpp](src/ui/SearchPanel.cpp)、[RenameDialog.cpp](src/ui/RenameDialog.cpp) | 后台搜索，未保存内容优先。替换经 `FileTabs::replaceText`，引用位置由 `EditService::mentions` 给出 |
 | 文件监听 | [ProjectGuard.cpp](src/ui/ProjectGuard.cpp) | 合并文件系统事件、周期复检、外部修改、冲突比较、合并和草稿恢复 |
 | 源码 | [ScintillaEditor.cpp](src/ui/ScintillaEditor.cpp)、[XmlDocument.cpp](src/xml/XmlDocument.cpp)、[XmlAssist.cpp](src/ui/XmlAssist.cpp) | UTF-8 字节与 UTF-16 位置换算、增量解析、高亮、折叠、波浪线、补全、F12、引用 |
 | 游戏索引 | [GamePanel.cpp](src/ui/GamePanel.cpp)、[VanillaAdapter.cpp](src/game/VanillaAdapter.cpp)、[Content.cpp](src/game/Content.cpp) | 缓冲区覆盖磁盘快照、语义解析、模板、文件与对象引用、失效区回退 |
 | PF 和 Mod | [Pathfinder.cpp](src/game/Pathfinder.cpp)、[PfReader.cs](src/game/PfReader.cs) | PF 特有语义、协议、DLL 元数据缓存、注册分类、独立读取器 |
 | 定义库 | [Definitions.cpp](src/game/Definitions.cpp)、[原版](definitions/vanilla)、[PF](definitions/pathfinder) | 合并顺序为原版 → PF → 插件 → 项目。用于补全、说明、创建、引用及部分校验 |
-| 编辑操作 | [EditService.cpp](src/editor/EditService.cpp)、[CallsPanel.cpp](src/ui/CallsPanel.cpp) | 属性、连接、插入、移动、剪贴板和前置注释。避免在 UI 中直接写作者 XML |
+| 编辑操作 | [EditService.cpp](src/editor/EditService.cpp)、[CallsPanel.cpp](src/ui/CallsPanel.cpp) | 属性、连接、插入、移动、剪贴板和前置注释。避免在 UI 中直接写作者 XML。新建条目由 [EntryDialog.cpp](src/ui/EntryDialog.cpp) 按定义生成，整体缩进由 [XmlFormat.cpp](src/xml/XmlFormat.cpp) 计算 |
+| 流程图编辑 | [FlowEditor.cpp](src/ui/FlowEditor.cpp)、[GroupStage.cpp](src/canvas/GroupStage.cpp)、[CanvasEdit.h](src/canvas/CanvasEdit.h) | 画布发出 CanvasEdit，FlowEditor 执行新建、编辑、移动和删除，并补齐缺少的文件与延迟宿主。GroupStage 为组内时间轴 |
+| 管理器 | [ManagerPage.cpp](src/ui/ManagerPage.cpp)、[FieldEdit.cpp](src/ui/FieldEdit.cpp) | 按定义库生成表单。修改在源码重新解析前排队 |
+| 删除和新建项目 | [DeleteDialog.cpp](src/ui/DeleteDialog.cpp)、[ProjectDialog.cpp](src/ui/ProjectDialog.cpp) | 引用列表与三选一、ExtensionInfo.xml 向导 |
+| 终端 | [TerminalPanel.cpp](src/ui/TerminalPanel.cpp)、[Screen.cpp](src/terminal/Screen.cpp)、[PtyWindows.cpp](src/terminal/PtyWindows.cpp) | 绘制与输入、屏幕状态、ConPTY。Unix 版本见 PtyUnix.cpp |
 | 布局和绘制 | [FlowLayout.cpp](src/layout/FlowLayout.cpp)、[MapView.cpp](src/canvas/MapView.cpp)、[MapView.h](src/canvas/MapView.h) | 构造节点与边、分栏计时、组框、分支和汇合、实际路由、绘制与鼠标交互。部分输入处理在头文件 |
 | 模拟与诊断 | [Simulation.cpp](src/preview/Simulation.cpp)、[Diagnostics.cpp](src/preview/Diagnostics.cpp)、[PreviewPanel.cpp](src/preview/PreviewPanel.cpp)、[FilePreview.cpp](src/ui/FilePreview.cpp) | 模拟队列和状态、检查规则、IRC/DHS、节点图、主题、媒体和插件预览 |
+| 游戏预览 | [GamePage.cpp](src/preview/GamePage.cpp)、[SimulationHost.cpp](src/preview/SimulationHost.cpp)、[NetLayout.cpp](src/preview/NetLayout.cpp)、[NetMapView.cpp](src/preview/NetMapView.cpp) | 共享模拟状态与操作重放、节点位置计算、实时地图、IRC/DHS、邮件和任务页面 |
 | 扩展发布 | [Publisher.cpp](src/publishing/Publisher.cpp) | 过滤文件、暂存副本、复扫和确认后提交。UI 入口在 MainWindow::publishExtension |
 | 验收 | [WindowTest.cpp](tests/WindowTest.cpp)、[PfFixture.cs](tests/PfFixture.cs) | Qt 测试和自建静态注册夹具。新增规则尽量用可分发的最小样例覆盖 |
 
@@ -279,17 +292,19 @@ HEFW 仓库和游戏扩展项目是两套独立数据。若只继续开发编辑
 
 1. 项目入口读取 target。FileTabs 维护编辑器缓冲区、布局和当前打开的视图。项目切换和文件变更触发 GamePanel 调度。
 2. Scintilla 内部位置以 UTF-8 字节计算。XmlDocument 对编辑增量使用 Tree-sitter，再做严格 XML 检查。语法层和游戏语义层是两条路径。后者也要解析未打开文件。
-3. GamePanel 的源变更约 350 毫秒合并一次。后台任务取得根目录、缓冲区、目标、上次快照、身份簿和布局。VanillaAdapter::scan 以磁盘为底，再覆盖内存文本。磁盘变化时可复用内容相同的解析结果。PF 根据 DLL 摘要复用成功的元数据。最终仍会重建引用和诊断。
+3. GamePanel 的源变更按上次分析耗时合并，间隔为 120 至 350 毫秒。后台任务取得根目录、缓冲区、目标、上次快照、身份簿和布局。VanillaAdapter::scan 以磁盘为底，再覆盖内存文本。磁盘变化时可复用内容相同的解析结果。PF 根据 DLL 摘要复用成功的元数据。编辑单个文件时沿用其他文件的分析结果，条件见 [ARCHITECTURE.md](ARCHITECTURE.md) 的同步部分。
 4. IdentityBook::reconcile 尝试恢复身份。语法损坏的局部可沿用上次有效图形并标记过期，图形编辑提交时再次检查文本与索引是否一致。版本不匹配的后台结果不应用。
-5. FlowLayout 创建与 QWidget 无关的布局。MapView 负责场景和线条。主图、独立时间轴和分屏共享模型和布局，但各自有视口。大图会自动折叠长段，单条展开受 48 层和约 1600 个节点的限制。
+5. FlowLayout 创建与 QWidget 无关的布局。MapView 负责场景和线条。主图、独立时间轴和分屏共享模型和布局，但各自有视口。MapView::rebuild 按 `fingerprint` 判断时间轴是否变化，未变化的只移动位置并更新行号等数据。影响外观的新字段须加入 `fingerprint`，否则画面不会刷新。低于 `kFar` 时由 Overview 图元代替细节。大图会自动折叠长段，单条展开受 48 层和约 1600 个节点的限制。
 
 ### 从画布修改到落盘
 
 - 调用表或属性操作经 EditService 生成 Change。FileTabs::applyChange 先检查可编辑性、源版本和语法，再以最小范围替换缓冲区。跨文件操作将多个编辑器记入同一组。
 - XML 原文是权威数据。不要把游戏存档序列化结果、模拟状态、布局 UUID 写回作者 XML。避免用整篇重排实现单个属性更新。混合正文、实体、CDATA、单双引号、BOM、CRLF、中文和表情都要覆盖。
 - 约 1.8 秒后的自动保存只写恢复副本。Ctrl+S 写作者文件，涉及关联文件时可能触发全部保存。ScintillaEditor::saveGroup 在提交前二次比对并尝试回滚已提交的文件。它不能保证断电情况下多个文件原子提交。
-- 布局动作通过 saveWorkspace 单独写入 JSON，身份数据在无未保存项目修改时发布。布局和文本历史存在分离边界。关闭标签还会裁剪相关历史。M11 应优先验证这些边界。
-- View ID 由对象 ID、视图范围、节点类型、出现序号派生。对象 ID 稳定不代表重复调用时的每个视图锚点都稳定。旧布局仍可能使用路径和顺序键，迁移时需要回归测试。
+- 布局动作通过 saveWorkspace 单独写入 JSON，身份数据在无未保存项目修改时发布。源码未保存时，因源码变化而更新的布局先留在内存，保存后再写盘。参与过跨文件操作的文件关闭后仍保留编辑器和历史，最多 64 个。
+- View ID 由触发链上的对象 ID 和节点类型逐级派生，插入或交换其他引用时不变。旧布局的路径键和序号键（`legacyKey`、`priorId`）只用于读取，下次保存布局时升级。
+- `layout.json` 的 `anchors` 记录每个锚点的触发链，节点移动后据此找回，不唯一时不猜测。`links` 保存手动指定的跨任务触发，`shifts` 保存节点的竖直偏移，`spots` 保存任务时间轴的偏移。
+- 资源移动把磁盘改名、引用修改和保存合为一步撤销。索引重建前 `m_relocated` 为真，此时不能用旧流程校正布局。
 
 ### PF 和自定义 Mod 的边界
 
@@ -316,9 +331,9 @@ HEFW 仓库和游戏扩展项目是两套独立数据。若只继续开发编辑
 
 ## 11. 下一步开发顺序
 
-以下是根据 [M10 验收清单](M10-TODO.md) 提出的顺序，尚未立项。清单保留了设计条款、代码位置和验收缺口。行号以交接时为准，后续优先搜索函数名。
+M11、M12、M13 的重命名和移动、M14 的搜索替换，以及外观、英文界面和新建条目已于 2026-12-22 完成。删除资源、终端、流程图可视化编辑、管理器、游戏预览和增量分析已于 2026-12-23 完成。状态见 [M10 验收清单](M10-TODO.md)。其余顺序尚未立项。清单保留了设计条款、代码位置和验收缺口。行号以交接时为准，后续优先搜索函数名。
 
-### M11 建议先修数据可靠性
+### M11 数据可靠性（已完成，保留验证场景）
 
 **第一小段只处理 R1，统一编辑器与发布检查。** 先读 [FileTabs.cpp](src/ui/FileTabs.cpp) 的 `refreshErrors`、[Publisher.cpp](src/publishing/Publisher.cpp) 的 `inspect`、[Definitions.cpp](src/game/Definitions.cpp) 的定义索引和 [VanillaAdapter.cpp](src/game/VanillaAdapter.cpp) 的诊断产生位置。编辑器目前靠匹配“引用超出”“引用类型不符”“不是有效数字”等文字提升错误级别，发布端对这部分主要看 `doc.malformed`。发布副本还会过滤掉项目级定义。两条路径可能给同一份文件不同结论。
 

@@ -1,5 +1,8 @@
 #include "PreviewPanel.h"
+#include "SimulationHost.h"
+#include "game/Text.h"
 #include "ui/FileTabs.h"
+#include "ui/Theme.h"
 
 #include <QComboBox>
 #include <QDir>
@@ -23,9 +26,9 @@
 namespace hefw {
 namespace {
 QString safe(QString s) { return s.left(4000).toHtmlEscaped().replace("\n","<br>"); }
-QString title(QString s) { return "<p style='color:#e5ad63'><b>" + safe(s) + "</b></p>"; }
+QString title(QString s) { return "<p style='color:" + theme::kAccent.name() + "'><b>" + safe(s) + "</b></p>"; }
 QString row(QString a, QString b) {
-    return "<p style='margin:4px 0'><span style='color:#91b9d2'>" + safe(a) + "</span>  " + safe(b) + "</p>";
+    return "<p style='margin:4px 0'><span style='color:" + theme::kBlue.name() + "'>" + safe(a) + "</span>  " + safe(b) + "</p>";
 }
 QString timeText(double s) { return QString("%1 s").arg(s,0,'g',7); }
 QToolButton *button(QHBoxLayout *bar, QString label, QString name)
@@ -56,7 +59,8 @@ public:
     FileTabs *tabs;
     explicit NodeGraph(FileTabs *files) : tabs(files) {
         setScene(new QGraphicsScene(this));
-        setBackgroundBrush(QColor("#191b1e"));
+        setBackgroundBrush(theme::kCanvas);
+        connect(theme::notifier(),&theme::Notifier::changed,this,[this]{ setBackgroundBrush(theme::kCanvas); });
         setRenderHint(QPainter::Antialiasing);
         setDragMode(ScrollHandDrag);
         setTransformationAnchor(AnchorUnderMouse);
@@ -71,7 +75,7 @@ public:
         QMap<QString,QString> peers;
         for (const auto &e : it->elements)
             if (e.tag == "link" || e.tag == "dlink" || e.tag == "positionNear")
-                if (auto dst = e.links.value("target"); !dst.isEmpty()) peers[dst] = e.tag == "positionNear" ? "邻近" : "→";
+                if (auto dst = e.links.value("target"); !dst.isEmpty()) peers[dst] = e.tag == "positionNear" ? tr("邻近") : "→";
         for (const auto &src : idx.callers.values(path)) {
             auto from = idx.files.constFind(src);
             if (from == idx.files.end() || from->kind != ResourceKind::Computer) continue;
@@ -82,10 +86,10 @@ public:
         auto node = [&](QString target, QPointF pos, bool center) {
             const auto &root = idx.files.constFind(target)->elements.first();
             auto id = root.attributes.value("id");
-            auto color = sim.hidden.contains(id.toCaseFolded()) ? QColor("#8a8b8c") :
-                sim.shown.contains(id.toCaseFolded()) ? QColor("#89d2a0") :
-                QColor(center ? "#e5ad63" : "#85bde1");
-            auto *circle = scene()->addEllipse(QRectF(pos-QPointF(8,8),QSizeF(16,16)), QPen(color,2), QColor("#20262d"));
+            auto color = sim.hidden.contains(id.toCaseFolded()) ? theme::kDisabled :
+                sim.shown.contains(id.toCaseFolded()) ? theme::kGreen :
+                (center ? theme::kAccent : theme::kBlue);
+            auto *circle = scene()->addEllipse(QRectF(pos-QPointF(8,8),QSizeF(16,16)), QPen(color,2), theme::kRaised);
             auto *label = scene()->addSimpleText(id.left(20));
             label->setBrush(color);
             label->setPos(pos.x()-label->boundingRect().width()/2,pos.y()+10);
@@ -100,11 +104,11 @@ public:
             const double angle = 6.2831853*n++/peers.size();
             const double radius = qMax(83.,peers.size()*16.);
             QPointF pos(radius*std::cos(angle),radius*std::sin(angle));
-            scene()->addLine(QLineF({},pos),QPen(QColor("#536779"),1,relation=="邻近"? Qt::DotLine:Qt::SolidLine));
+            scene()->addLine(QLineF({},pos),QPen(theme::kOutline,1,relation==tr("邻近")? Qt::DotLine:Qt::SolidLine));
             auto *mark = scene()->addSimpleText(relation);
-            mark->setBrush(QColor("#9cbdce"));
+            mark->setBrush(theme::kMuted);
             mark->setPos(pos*0.56);
-            if (relation != "邻近") mark->setRotation(angle*180/3.14159265);
+            if (relation != tr("邻近")) mark->setRotation(angle*180/3.14159265);
             node(dst,pos,false);
         }
         node(path,{},true);
@@ -126,15 +130,15 @@ public:
     }
 };
 
-PreviewPanel::PreviewPanel(FileTabs *tabs, QTabWidget *inspector, QTreeWidget *delays)
-    : m_tabs(tabs), m_inspector(inspector)
+PreviewPanel::PreviewPanel(FileTabs *tabs, SimulationHost *host, QTabWidget *inspector, QTreeWidget *delays)
+    : m_tabs(tabs), m_host(host), m_sim(host->sim), m_inspector(inspector)
 {
     setObjectName("resourcePreview");
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(8,8,8,8);
     layout->setSpacing(6);
     m_mode = combo(layout,"previewMode");
-    m_mode->addItems({"跟随选中项","IRC / DHS","节点地图","主题","BGM / 图片","PF / Mod"});
+    m_mode->addItems({tr("跟随选中项"),"IRC / DHS",tr("节点地图"),tr("主题"),tr("BGM / 图片"),"PF / Mod"});
     m_source = combo(layout,"previewResource");
     m_pages = new QStackedWidget;
     layout->addWidget(m_pages);
@@ -144,48 +148,45 @@ PreviewPanel::PreviewPanel(FileTabs *tabs, QTabWidget *inspector, QTreeWidget *d
     m_text->setMinimumSize(20,20);
     m_pages->addWidget(m_text);
     m_graph = new NodeGraph(tabs);
-    m_graph->setToolTip("节点邻域 · 滚轮缩放，拖动平移，双击定位源码");
+    m_graph->setToolTip(tr("节点邻域 · 滚轮缩放，拖动平移，双击定位源码"));
     m_pages->addWidget(m_graph);
     connect(m_mode,&QComboBox::currentIndexChanged,this,&PreviewPanel::refresh);
     connect(m_source,&QComboBox::currentIndexChanged,this,&PreviewPanel::paintPreview);
     m_state = new QTabWidget;
     auto *state = new QWidget;
     auto *v = new QVBoxLayout(state);
-    v->setContentsMargins(6,4,6,4);
-    v->setSpacing(4);
+    v->setContentsMargins(8,8,8,4);
+    v->setSpacing(8);
     auto *bar = new QHBoxLayout;
     bar->setSpacing(4);
     v->addLayout(bar);
     m_clock = new QLabel;
     m_clock->setMinimumWidth(40);
-    m_clock->setStyleSheet("color:#e9bb80; padding-left:2px;");
+    m_clock->setProperty("role","time");
     m_clock->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     bar->addWidget(m_clock,1);
-    m_next = button(bar,"下一刻","simulationNext");
-    m_complete = button(bar,"完成任务","simulationComplete");
-    auto *adjust = button(bar,"调整","simulationAdjust");
-    auto *reset = button(bar,"重置","simulationReset");
+    m_next = button(bar,tr("下一刻"),"simulationNext");
+    m_complete = button(bar,tr("完成任务"),"simulationComplete");
+    auto *adjust = button(bar,tr("调整"),"simulationAdjust");
+    auto *reset = button(bar,tr("重置"),"simulationReset");
     for (auto *b : {m_next,m_complete,adjust,reset})
-        b->setStyleSheet("QToolButton { background:#303337; border:1px solid #42464c; padding:3px 4px; }"
-                         "QToolButton:hover { background:#40464e; } QToolButton:focus { border-color:#e5ad63; }"
-                         "QToolButton:disabled { background:#27292d; color:#898f97; border-color:#32353b; }");
+        b->setProperty("boxed",true);
     m_tree = new QTreeWidget;
     m_tree->setObjectName("simulationState");
     m_tree->setHeaderHidden(true);
     m_tree->setIndentation(12);
     m_tree->setMinimumSize(20,20);
-    m_tree->setToolTip("双击待触发条件可手动满足，双击事件可定位源码。");
+    m_tree->setToolTip(tr("双击待触发条件可手动满足，双击事件可定位源码。"));
     v->addWidget(m_tree,1);
-    m_state->addTab(state,"模拟");
-    m_state->addTab(delays,"延迟动作");
-    connect(m_next,&QToolButton::clicked,this,[this]{m_sim.advance(); paintState();});
-    connect(m_complete,&QToolButton::clicked,this,[this]{m_sim.complete(); paintState();});
+    m_state->addTab(state,tr("模拟"));
+    m_state->addTab(delays,tr("延迟动作"));
+    connect(m_next,&QToolButton::clicked,this,[this]{m_host->step();});
+    connect(m_complete,&QToolButton::clicked,this,[this]{m_host->act([](Simulation &s) { s.complete(); });});
     connect(adjust,&QToolButton::clicked,this,&PreviewPanel::modify);
-    connect(reset,&QToolButton::clicked,this,[this]{m_sim.reset(m_tabs->index()); paintState();});
+    connect(reset,&QToolButton::clicked,this,[this]{m_host->reset();});
     connect(m_tree,&QTreeWidget::itemActivated,this,[this](QTreeWidgetItem *item){
         if (item->data(0,Qt::UserRole+2).isValid()) {
-            m_sim.fire(item->data(0,Qt::UserRole+2).toInt());
-            paintState();
+            m_host->fire(item->data(0,Qt::UserRole+2).toInt());
         } else if (item->data(0,Qt::UserRole).isValid()) {
             m_tabs->locate({item->data(0,Qt::UserRole).toString(),item->data(0,Qt::UserRole+1).toInt()});
         }
@@ -200,42 +201,25 @@ PreviewPanel::PreviewPanel(FileTabs *tabs, QTabWidget *inspector, QTreeWidget *d
         m_root = root;
         m_ref = {};
         m_mode->setCurrentIndex(0);
-        m_sim.reset({});
-        refresh();
-        paintState();
     });
-    connect(tabs,&FileTabs::indexChanged,this,[this]{
-        const auto &idx = m_tabs->index();
-        bool changed = idx.disk != m_sim.index.disk || idx.files.size() != m_sim.index.files.size();
-        if (!changed) {
-            for (auto [path,doc] : idx.files.asKeyValueRange()) {
-                auto old = m_sim.index.files.constFind(path);
-                if (old == m_sim.index.files.end() || old->source != doc.source || old->malformed != doc.malformed) {
-                    changed = true;
-                    break;
-                }
-            }
-        }
-        if (changed) {
-            m_sim.reset(idx);
-            refresh();
-            paintState();
-        }
-    });
+    connect(theme::notifier(),&theme::Notifier::changed,this,&PreviewPanel::paintPreview);
+    connect(host,&SimulationHost::reloaded,this,&PreviewPanel::refresh);
+    connect(host,&SimulationHost::changed,this,&PreviewPanel::paintState);
+    connect(host,&SimulationHost::ticked,this,[this]{ m_clock->setText(timeText(std::floor(m_sim.now*10)/10)); });
     connect(tabs,&FileTabs::elementPicked,this,&PreviewPanel::select);
     connect(tabs,&FileTabs::caretMoved,this,&PreviewPanel::select);
     connect(tabs,&FileTabs::nodeMenu,this,[this](QMenu *menu,ElementRef ref){
         const auto *e = m_sim.element(ref);
         if (!e) return;
-        menu->addAction("预览此项",this,[this,ref] {
+        menu->addAction(tr("预览此项"),this,[this,ref] {
             m_ref = ref;
             m_mode->setCurrentIndex(0);
             m_inspector->setCurrentWidget(this);
             paintPreview();
         });
         if (!ref.id || e->role == Role::Condition || e->role == Role::Action ||
-            e->role == Role::Command || e->role == Role::Trigger)
-            menu->addAction("在模拟中触发",this,[this,ref]{
+            e->role == Role::Command || e->role == Role::Trigger || ref == m_sim.sequencer())
+            menu->addAction(tr("在模拟中触发"),this,[this,ref]{
                 select(ref);
                 applySelection();
             });
@@ -253,42 +237,46 @@ void PreviewPanel::select(ElementRef ref)
 void PreviewPanel::applySelection()
 {
     m_state->setCurrentIndex(0);
-    m_sim.simulate(m_ref);
-    paintState();
+    m_host->act([ref = m_ref](Simulation &s) { s.simulate(ref); });
 }
 
 void PreviewPanel::modify()
 {
     QMenu menu(this);
-    menu.addAction("触发选中项",this,&PreviewPanel::applySelection);
+    menu.addAction(tr("触发选中项"),this,&PreviewPanel::applySelection);
     if (m_tabs->pathfinder())
-        menu.addAction("PF · 重置并跳过 StartingActions（模拟读档）",this,[this]{
-            m_sim.reset(m_tabs->index(),true);
-            paintState();
+        menu.addAction(tr("PF · 重置并跳过 StartingActions（模拟读档）"),this,[this]{
+            m_host->reset(true);
         });
-    auto *conditions = menu.addMenu("手动满足条件");
+    if (m_sim.sequencer().id >= 0) {
+        const auto missing = m_sim.sequencerFlag();
+        menu.addAction(missing.isEmpty() ? tr("启动 Sequencer") : tr("启动 Sequencer（需要 Flag ") + missing + "）",this,[this]{
+            m_host->act([](Simulation &s) { s.runSequencer(); });
+        })->setEnabled(missing.isEmpty() && !m_sim.stopped);
+    }
+    auto *conditions = menu.addMenu(tr("手动满足条件"));
     conditions->setEnabled(!m_sim.waiting.isEmpty());
     for (int i=0;i<m_sim.waiting.size();++i) {
         auto ref = m_sim.waiting.at(i);
         auto e = m_sim.element(ref);
         if (e) conditions->addAction(e->tag + " · " + e->attributes.values().join(" ") + " · " +
-                                     QFileInfo(ref.path).fileName(),this,[this,i]{m_sim.fire(i); paintState();});
+                                     QFileInfo(ref.path).fileName(),this,[this,i]{m_host->fire(i);});
     }
     for (bool add : {true,false}) {
-        auto text = add ? "添加 Flags" : "移除 Flags";
+        auto text = add ? tr("添加 Flags") : tr("移除 Flags");
         menu.addAction(text,this,[this,text,add]{
             bool ok;
-            auto value = QInputDialog::getText(this,text,"多个标记用逗号分隔",QLineEdit::Normal,{},&ok);
-            if (ok) {m_sim.changeFlags(value,add); paintState();}
+            auto value = QInputDialog::getText(this,text,tr("多个标记用逗号分隔"),QLineEdit::Normal,{},&ok);
+            if (ok) m_host->act([value,add](Simulation &s) { s.changeFlags(value,add); });
         });
     }
-    auto *ranks = menu.addMenu("切换阵营 / 调整 Rank");
+    auto *ranks = menu.addMenu(tr("切换阵营 / 调整 Rank"));
     ranks->setEnabled(!m_sim.ranks.isEmpty());
     for (auto [path,value] : std::as_const(m_sim.ranks).asKeyValueRange())
         ranks->addAction(path + " · " + QString::number(value),this,[this,id=path]{
             bool ok;
-            int delta = QInputDialog::getInt(this,"切换到 " + id,"Rank 增减值（可为负数）",0,-100000,100000,1,&ok);
-            if (ok) { m_sim.faction = id; m_sim.changeRank(id,delta); paintState(); }
+            int delta = QInputDialog::getInt(this,tr("切换到 ") + id,tr("Rank 增减值（可为负数）"),0,-100000,100000,1,&ok);
+            if (ok) m_host->act([id,delta](Simulation &s) { s.faction = id; s.changeRank(id,delta); });
         });
     menu.exec(QCursor::pos());
 }
@@ -297,7 +285,7 @@ void PreviewPanel::paintState()
 {
     m_next->setEnabled(!m_sim.pending.isEmpty() && !m_sim.stopped);
     m_complete->setEnabled(!m_sim.mission.isEmpty() && !m_sim.stopped);
-    m_clock->setText(m_sim.stopped ? "暂停" : timeText(m_sim.now));
+    m_clock->setText(m_sim.stopped ? tr("暂停") : timeText(m_sim.now));
     m_clock->setToolTip(m_clock->text());
     m_tree->clear();
     auto add = [&](QTreeWidgetItem *parent,QString text,ElementRef ref=ElementRef{}) {
@@ -311,19 +299,19 @@ void PreviewPanel::paintState()
     };
     auto group = [&](QString text) {
         auto *item = add(nullptr,text);
-        item->setForeground(0,QColor("#e5ad63"));
+        item->setForeground(0,theme::kAccent);
         return item;
     };
-    if (!m_sim.index.disk) {add(nullptr,"未打开项目"); paintPreview(); return;}
+    if (!m_sim.index.disk) {add(nullptr,tr("未打开项目")); paintPreview(); return;}
     if (m_sim.stopped && !m_sim.history.isEmpty()) add(nullptr,m_sim.history.last().message);
-    if (!m_sim.mission.isEmpty()) add(nullptr,"任务   " + QFileInfo(m_sim.mission).fileName(),{m_sim.mission,0});
+    if (!m_sim.mission.isEmpty()) add(nullptr,tr("任务   ") + QFileInfo(m_sim.mission).fileName(),{m_sim.mission,0});
     if (!m_sim.music.isEmpty()) add(nullptr,"BGM   " + m_sim.music);
-    if (!m_sim.theme.isEmpty()) add(nullptr,"主题   " + m_sim.theme);
+    if (!m_sim.theme.isEmpty()) add(nullptr,tr("主题   ") + m_sim.theme);
     auto flags = m_sim.flags.values();
     flags.sort();
     add(nullptr,"Flags   " + (flags.isEmpty() ? QString("—") : flags.join(", ")));
     if (!m_sim.ranks.isEmpty()) {
-        auto *ranks = group("阵营 / Rank");
+        auto *ranks = group(tr("阵营 / Rank"));
         for (auto [id,value] : std::as_const(m_sim.ranks).asKeyValueRange())
             add(ranks,(m_sim.faction == id ? "●  " : "    ") + QFileInfo(id).baseName()+"   "+QString::number(value),{id,0});
         ranks->setExpanded(true);
@@ -331,11 +319,11 @@ void PreviewPanel::paintState()
     if (!m_sim.chat.isEmpty() || !m_sim.contracts.isEmpty()) {
         auto *channels = group("IRC / DHS");
         for (auto [node,msg] : std::as_const(m_sim.chat).asKeyValueRange())
-            add(channels,node + "  ·  " + QString::number(msg.size()) + " 条消息");
+            add(channels,node + "  ·  " + QString::number(msg.size()) + tr(" 条消息"));
         for (auto [node,list] : std::as_const(m_sim.contracts).asKeyValueRange())
-            add(channels,node + "  ·  " + QString::number(list.size()) + " 份合约");
+            add(channels,node + "  ·  " + QString::number(list.size()) + tr(" 份合约"));
     }
-    auto *delays = group(QString("已挂载   %1").arg(m_sim.pending.size()));
+    auto *delays = group(tr("已挂载   %1").arg(m_sim.pending.size()));
     int i=0;
     for (auto [due,ref] : std::as_const(m_sim.pending).asKeyValueRange()) {
         if (++i > 100) break;
@@ -344,13 +332,13 @@ void PreviewPanel::paintState()
         add(delays,timeText(due.first)+"   "+e->tag+(host.isEmpty() ? "" : " · " + host),ref);
     }
     delays->setExpanded(true);
-    auto *waiting = group(QString("待触发   %1").arg(m_sim.waiting.size()));
+    auto *waiting = group(tr("待触发   %1").arg(m_sim.waiting.size()));
     i=0;
     for (auto ref : std::as_const(m_sim.waiting)) {
         auto *e = m_sim.element(ref);
         add(waiting,e->tag + "  " + e->attributes.values().join(" "),ref)->setData(0,Qt::UserRole+2,i++);
     }
-    auto *log = group("事件记录");
+    auto *log = group(tr("事件记录"));
     for (auto it=m_sim.history.crbegin();it!=m_sim.history.crend();++it)
         add(log,timeText(it->time)+"   "+it->message,it->ref);
     log->setExpanded(true);
@@ -397,16 +385,16 @@ void PreviewPanel::paintPreview()
     const auto *e = m_sim.element({path,mode ? 0 : m_ref.id});
     auto show = [&](QString html){
         m_pages->setCurrentWidget(m_text);
-        m_text->setHtml("<body style='font-size:13px;color:#d5d7da'>" + html + "</body>");
+        m_text->setHtml("<body style='font-size:13px;color:" + theme::kText.name() + "'>" + html + "</body>");
     };
-    if (!idx.disk) { show(title("未打开项目")); return; }
+    if (!idx.disk) { show(title(tr("未打开项目"))); return; }
     if (mode == 5 && !path.isEmpty()) {
         const auto &mods = idx.disk->mods;
         QString html = title(QFileInfo(path).fileName()) + safe(mods.plugins.value(path));
         for (const auto &entry : mods.entries)
             if (entry.dll == path)
-                html += row(entry.kind,entry.name) + "<small style='color:#a3a8ad'>" +
-                    safe((entry.fields.isEmpty() ? entry.type : entry.fields.join(" · ")) + (entry.content.isEmpty() ? QString() : " · 正文 " + entry.content)) + "</small>";
+                html += row(entry.kind,entry.name) + "<small style='color:" + theme::kMuted.name() + "'>" +
+                    safe((entry.fields.isEmpty() ? entry.type : entry.fields.join(" · ")) + (entry.content.isEmpty() ? QString() : tr(" · 正文 ") + entry.content)) + "</small>";
         show(html);
         return;
     }
@@ -440,19 +428,19 @@ void PreviewPanel::paintPreview()
         return;
     }
     if (!e || doc == idx.files.end()) {
-        show(title(mode ? "没有匹配的资源" : "资源预览") + (mode ? "" : "选中画布节点、调用表条目或源码元素，也可从上方切换预览类型。"));
+        show(title(mode ? tr("没有匹配的资源") : tr("资源预览")) + (mode ? "" : tr("选中画布节点、调用表条目或源码元素，也可从上方切换预览类型。")));
         return;
     }
     QString html = title(e->tag) + safe(path);
     if (!e->plugin.isEmpty()) {
         html += row("PF",e->plugin);
-        if (!e->customFields.isEmpty()) html += row("声明字段",e->customFields.join(" · "));
+        if (!e->customFields.isEmpty()) html += row(tr("声明字段"),e->customFields.join(" · "));
     }
     for (auto [key,v] : e->attributes.asKeyValueRange()) html += row(key,v);
-    if (!e->text.isEmpty()) html += row(e->contentField.isEmpty() ? QString("内容") : "正文 · " + e->contentField,e->text);
-    if (!e->portSummary.isEmpty()) html += title("PF 端口") + safe(e->portSummary.join("  /  "));
+    if (!e->text.isEmpty()) html += row(e->contentField.isEmpty() ? tr("内容") : tr("正文 · ") + e->contentField,e->text);
+    if (!e->portSummary.isEmpty()) html += title(tr("PF 端口")) + safe(e->portSummary.join("  /  "));
     if (doc->kind == ResourceKind::Theme) {
-        html += title("主题配色");
+        html += title(tr("主题配色"));
         static const QRegularExpression rgb(R"(^\s*(\d{1,3})[, ]+\s*(\d{1,3})[, ]+\s*(\d{1,3}))");
         for (const auto &color : doc->elements) {
             if (color.parent < 0) continue;
@@ -482,14 +470,14 @@ void PreviewPanel::paintPreview()
             else if (event.tag == "post") html += row(a.value("user"),event.text);
             else if (!event.plugin.isEmpty()) html += row("PF · " + event.tag,event.plugin);
             for (auto [attr,target] : event.links.asKeyValueRange())
-                if (attr.startsWith("missionFolderPath")) html += row("任务",target);
+                if (attr.startsWith("missionFolderPath")) html += row(tr("任务"),target);
         }
-        if (m_sim.chat.contains(id) || m_sim.contracts.contains(id)) html += title("模拟变更");
+        if (m_sim.chat.contains(id) || m_sim.contracts.contains(id)) html += title(tr("模拟变更"));
         for (const auto &message : m_sim.chat.value(id)) html += row("IRC",message);
         for (const auto &contract : m_sim.contracts.value(id)) html += row("DHS",contract);
     }
     if (doc->kind == ResourceKind::Faction) {
-        html += row("当前 Rank",QString::number(m_sim.ranks.value(path)));
+        html += row(tr("当前 Rank"),QString::number(m_sim.ranks.value(path)));
         for (const auto &item : doc->elements)
             if (item.role == Role::Trigger)
                 html += row("Rank ≥ " + item.attributes.value("ValueRequired"),item.attributes.value("Flags"));

@@ -1,0 +1,9 @@
+{
+  "table": "Computer.memoryDumpFile.Memory.Commands",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Command"
+    }
+  ]
+}

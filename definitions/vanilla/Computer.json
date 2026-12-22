@@ -7,51 +7,71 @@
       "template": "file path=\"home\" name=\"Data\"",
       "attributes": {
         "path": "text",
-        "name": "text"
+        "name": "text",
+        "EduSafe": "bool",
+        "EduSafeOnly": "bool"
       },
-      "value": "executable"
+      "value": "executable",
+      "description": "普通文件，正文为空时填入随机二进制内容"
     },
     {
       "tag": "encryptedFile",
       "template": "encryptedFile path=\"home\" name=\"Data\"",
       "attributes": {
         "path": "text",
-        "name": "text"
-      }
+        "name": "text",
+        "header": "text",
+        "ip": "text",
+        "pass": "text",
+        "extension": "text",
+        "double": "bool"
+      },
+      "description": "用 Decypher 才能打开的加密文件"
     },
     {
       "tag": "link",
       "template": "link target=\"\"",
       "attributes": {
         "target": "computer"
-      }
+      },
+      "description": "地图连线，只能指向已经加载的节点"
     },
     {
       "tag": "dlink",
       "template": "dlink target=\"\"",
       "attributes": {
         "target": "computer"
-      }
+      },
+      "description": "地图连线，全部节点加载后再连接"
     },
     {
       "tag": "positionNear",
-      "template": "positionNear target=\"\"",
+      "template": "positionNear target=\"\" position=\"0\" total=\"3\"",
       "attributes": {
-        "target": "computer"
-      }
+        "target": "computer",
+        "position": "number",
+        "total": "number",
+        "extraDistance": "number",
+        "force": "bool"
+      },
+      "description": "在地图上放到目标节点附近"
     },
     {
-      "tag": "ports"
+      "tag": "ports",
+      "description": "开放的端口号，用逗号分隔",
+      "value": "ports"
     },
     {
-      "tag": "portRemap"
+      "tag": "portRemap",
+      "description": "改变端口号，写作 22=1234，用逗号分隔"
     },
     {
       "tag": "portsForCrack",
       "template": "portsForCrack val=\"1\"",
       "attributes": {
-        "val": "text"
-      }
+        "val": "number"
+      },
+      "description": "破解需要打开的端口数"
     },
     {
       "tag": "admin",
@@ -60,187 +80,333 @@
         "type": "admins",
         "resetPassword": "bool",
         "isSuper": "bool"
-      }
+      },
+      "description": "管理员的反应方式"
     },
     {
       "tag": "adminPass",
       "template": "adminPass pass=\"\"",
       "attributes": {
         "pass": "text"
-      }
+      },
+      "description": "管理员密码，省略时随机生成"
     },
     {
       "tag": "proxy",
       "template": "proxy time=\"1\"",
       "attributes": {
-        "time": "text"
-      }
+        "time": "number"
+      },
+      "description": "代理，time 为 0 时没有代理"
     },
     {
       "tag": "firewall",
       "template": "firewall level=\"1\"",
       "attributes": {
-        "level": "text"
-      }
+        "level": "number",
+        "solution": "text",
+        "additionalTime": "number"
+      },
+      "description": "防火墙，level 为 0 时没有防火墙"
     },
     {
       "tag": "trace",
       "template": "trace time=\"60\"",
       "attributes": {
-        "time": "text"
-      }
+        "time": "number"
+      },
+      "description": "追踪倒计时的秒数"
     },
     {
       "tag": "account",
       "template": "account username=\"\" password=\"\"",
       "attributes": {
         "username": "text",
-        "password": "text"
-      }
+        "password": "text",
+        "type": "enum:ADMIN|ALL|MAIL|MISSIONLIST"
+      },
+      "description": "登录账户"
     },
     {
       "tag": "missionHubServer",
-      "template": "missionHubServer missionFolderPath=\"Missions\"",
+      "template": "missionHubServer groupName=\"\" serviceName=\"\" missionFolderPath=\"Missions\"",
       "attributes": {
-        "missionFolderPath": "text"
-      }
+        "missionFolderPath": "folder",
+        "groupName": "text",
+        "serviceName": "text",
+        "themeColor": "color",
+        "lineColor": "color",
+        "backgroundColor": "color",
+        "allowAbandon": "bool"
+      },
+      "description": "合约中心，文件夹中的任务会列为合约"
     },
     {
-      "tag": "missionListingServer"
+      "tag": "missionListingServer",
+      "attributes": {
+        "name": "text",
+        "group": "text",
+        "public": "bool",
+        "assigner": "bool"
+      },
+      "description": "任务公告栏",
+      "template": "missionListingServer name=\"\" group=\"\""
     },
     {
       "tag": "variableMissionListingServer",
       "template": "variableMissionListingServer articleFolderPath=\"\"",
       "attributes": {
-        "articleFolderPath": "text"
-      }
+        "articleFolderPath": "folder",
+        "name": "text",
+        "title": "text",
+        "iconPath": "image",
+        "color": "color",
+        "public": "bool",
+        "assigner": "bool"
+      },
+      "description": "自定义外观的公告栏"
     },
     {
-      "tag": "mailServer"
+      "tag": "mailServer",
+      "attributes": {
+        "name": "text",
+        "color": "color",
+        "generateJunk": "bool"
+      },
+      "description": "邮件服务器",
+      "template": "mailServer name=\"Mail\""
     },
     {
-      "tag": "addEmailDaemon"
+      "tag": "addEmailDaemon",
+      "description": "使用玩家邮箱的邮件服务"
     },
     {
-      "tag": "messageBoard"
+      "tag": "messageBoard",
+      "attributes": {
+        "name": "text"
+      },
+      "description": "论坛",
+      "template": "messageBoard name=\"\""
     },
     {
       "tag": "addWebServer",
-      "template": "addWebServer url=\"\"",
+      "template": "addWebServer name=\"\" url=\"\"",
       "attributes": {
-        "url": "file"
-      }
+        "url": "file",
+        "name": "text"
+      },
+      "description": "网页服务器，显示扩展内的网页"
     },
     {
       "tag": "addOnlineWebServer",
-      "template": "addOnlineWebServer url=\"\"",
+      "template": "addOnlineWebServer name=\"\" url=\"\"",
       "attributes": {
-        "url": "text"
-      }
+        "url": "text",
+        "name": "text"
+      },
+      "description": "网页服务器，显示在线网页"
     },
     {
-      "tag": "uploadServerDaemon"
+      "tag": "uploadServerDaemon",
+      "attributes": {
+        "name": "text",
+        "folder": "text",
+        "color": "color",
+        "needsAuth": "bool",
+        "hasReturnViewButton": "bool"
+      },
+      "description": "接收玩家上传文件的服务器",
+      "template": "uploadServerDaemon name=\"\" folder=\"\""
     },
     {
       "tag": "DHSDaemon",
       "template": "DHSDaemon groupName=\"DHS\"",
       "attributes": {
-        "groupName": "text"
-      }
+        "groupName": "text",
+        "addsFactionPointOnMissionComplete": "bool",
+        "autoClearMissionsOnPlayerComplete": "bool",
+        "allowContractAbbandon": "bool",
+        "themeColor": "color"
+      },
+      "description": "带聊天的合约中心，需要 Labyrinths"
     },
     {
       "tag": "IRCDaemon",
       "template": "IRCDaemon name=\"IRC\"",
       "attributes": {
-        "name": "text"
-      }
+        "name": "text",
+        "themeColor": "color",
+        "needsLogin": "bool"
+      },
+      "description": "聊天频道"
     },
     {
-      "tag": "DatabaseDaemon"
+      "tag": "DatabaseDaemon",
+      "attributes": {
+        "Name": "text",
+        "DataType": "text",
+        "Permissions": "enum:public|private",
+        "Foldername": "text",
+        "Color": "color",
+        "AdminEmailAccount": "text",
+        "AdminEmailHostID": "computer"
+      },
+      "description": "数据库"
     },
     {
-      "tag": "WhitelistAuthenticatorDaemon"
+      "tag": "WhitelistAuthenticatorDaemon",
+      "attributes": {
+        "Remote": "computer",
+        "SelfAuthenticating": "bool"
+      },
+      "description": "白名单，只允许名单内的地址连接"
     },
     {
       "tag": "MarkovTextDaemon",
       "template": "MarkovTextDaemon SourceFilesContentFolder=\"\"",
       "attributes": {
-        "SourceFilesContentFolder": "text"
-      }
+        "SourceFilesContentFolder": "folder",
+        "Name": "text"
+      },
+      "description": "按素材生成随机文本"
     },
     {
-      "tag": "LogoCustomConnectDisplayDaemon"
+      "tag": "LogoCustomConnectDisplayDaemon",
+      "attributes": {
+        "logo": "image",
+        "title": "image",
+        "overdrawLogo": "bool",
+        "buttonAlignment": "enum:left|middle|right"
+      },
+      "description": "自定义连接画面"
     },
     {
       "tag": "LogoDaemon",
       "template": "LogoDaemon LogoImagePath=\"\"",
       "attributes": {
-        "LogoImagePath": "image"
-      }
+        "LogoImagePath": "image",
+        "Name": "text",
+        "TextColor": "color",
+        "ShowsTitle": "bool"
+      },
+      "description": "显示图片和文字"
     },
     {
       "tag": "CreditsDaemon",
       "attributes": {
-        "ConditionalActionSetToRunOnButtonPressPath": "actions"
-      }
+        "ConditionalActionSetToRunOnButtonPressPath": "actions",
+        "Title": "text",
+        "ButtonText": "text"
+      },
+      "description": "结尾画面，按下按钮时加载条件动作"
     },
     {
       "tag": "DLCCredits",
       "attributes": {
-        "ConditionalActionSetToRunOnButtonPressPath": "actions"
-      }
+        "ConditionalActionSetToRunOnButtonPressPath": "actions",
+        "Title": "text",
+        "ButtonText": "text"
+      },
+      "description": "结尾画面，按下按钮时加载条件动作"
     },
     {
-      "tag": "CustomConnectDisplayDaemon"
+      "tag": "CustomConnectDisplayDaemon",
+      "description": "自定义连接画面"
     },
     {
-      "tag": "FastActionHost"
+      "tag": "FastActionHost",
+      "description": "延迟动作的宿主，没有界面"
     },
     {
-      "tag": "SongChangerDaemon"
+      "tag": "SongChangerDaemon",
+      "description": "点歌服务"
     },
     {
-      "tag": "MedicalDatabase"
+      "tag": "MedicalDatabase",
+      "description": "医疗数据库"
     },
     {
-      "tag": "HeartMonitor"
+      "tag": "HeartMonitor",
+      "attributes": {
+        "patient": "text"
+      },
+      "description": "心脏监护"
     },
     {
       "tag": "PointClicker"
     },
     {
-      "tag": "AircraftDaemon"
+      "tag": "AircraftDaemon",
+      "attributes": {
+        "Name": "text",
+        "OriginX": "number",
+        "OriginY": "number",
+        "DestX": "number",
+        "DestY": "number",
+        "Progress": "number"
+      },
+      "description": "飞机监控"
     },
     {
       "tag": "PorthackHeart"
     },
     {
-      "tag": "Memory"
+      "tag": "Memory",
+      "description": "内存中的内容，用内存工具查看"
     },
     {
-      "tag": "memoryDumpFile"
+      "tag": "memoryDumpFile",
+      "attributes": {
+        "path": "text",
+        "name": "text"
+      },
+      "description": "内存转储文件"
     },
     {
       "tag": "customthemefile",
       "template": "customthemefile themePath=\"\"",
       "attributes": {
-        "themePath": "theme"
-      }
+        "themePath": "theme",
+        "path": "text",
+        "name": "text"
+      },
+      "description": "玩家可以下载并切换的主题文件"
     },
     {
-      "tag": "eosDevice"
+      "tag": "eosDevice",
+      "attributes": {
+        "id": "text",
+        "name": "text",
+        "icon": "text",
+        "empty": "bool",
+        "passOverride": "text"
+      },
+      "description": "手机，会出现在同一局域网中",
+      "template": "eosDevice name=\"\""
     },
     {
-      "tag": "deathRowDatabase"
+      "tag": "deathRowDatabase",
+      "description": "死囚数据库"
     },
     {
-      "tag": "academicDatabase"
+      "tag": "academicDatabase",
+      "description": "学历数据库"
     },
     {
-      "tag": "ispSystem"
+      "tag": "ispSystem",
+      "description": "网络服务商管理系统"
     },
     {
-      "tag": "tracker"
+      "tag": "tracker",
+      "description": "入侵后留下日志会被追踪"
+    },
+    {
+      "tag": "ExternalCounterpart",
+      "attributes": {
+        "id": "text",
+        "name": "text"
+      },
+      "description": "对应外部服务器"
     }
   ]
 }

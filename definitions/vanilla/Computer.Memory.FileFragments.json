@@ -1,0 +1,13 @@
+{
+  "table": "Computer.Memory.FileFragments",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "File",
+      "attributes": {
+        "name": "text"
+      },
+      "value": "body"
+    }
+  ]
+}

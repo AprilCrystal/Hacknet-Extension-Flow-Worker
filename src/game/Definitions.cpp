@@ -1,4 +1,5 @@
 #include "VanillaAdapter.h"
+#include "game/Text.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -14,7 +15,7 @@ QString Definition::help() const
     QStringList lines{tag + "   ·   " + source};
     if (!description.isEmpty()) lines << description;
     if (!initial.isEmpty() && initial != tag) lines << initial;
-    if (!value.isEmpty()) lines << "内容  " + value;
+    if (!value.isEmpty()) lines << tr("内容  ") + value;
     for (auto [name,kind] : attributes.asKeyValueRange())
         lines << name + (required.contains(name) ? " *" : "") + "   " + kind;
     return lines.join('\n');
@@ -29,12 +30,12 @@ static QJsonObject xmlDefinitions(const QByteArray &bytes, QString &error)
         data["table"] = xml.attributes().value("table").toString();
         data["version"] = xml.attributes().value("version").toString();
         while (xml.readNextStartElement()) {
-            if (xml.name() != u"entry") { xml.raiseError("需要 entry"); break; }
+            if (xml.name() != u"entry") { xml.raiseError(tr("需要 entry")); break; }
             QJsonObject entry, attrs;
             QJsonArray required;
             for (const auto &a : xml.attributes()) entry[a.name().toString()] = a.value().toString();
             while (xml.readNextStartElement()) {
-                if (xml.name() != u"attribute") { xml.raiseError("需要 attribute"); break; }
+                if (xml.name() != u"attribute") { xml.raiseError(tr("需要 attribute")); break; }
                 const auto name = xml.attributes().value("name").toString();
                 attrs[name] = xml.attributes().value("type").toString();
                 if (xml.attributes().value("required") == u"true") required.append(name);
@@ -59,7 +60,7 @@ void Definitions::load(const QString &root, const ProjectSnapshot &disk)
             const auto source = label + "/" + file;
             QJsonParseError error;
             if (!input.open(QIODevice::ReadOnly) || input.size() > 1024*1024) {
-                warnings << source + " 无法读取或超过 1 MiB";
+                warnings << source + tr(" 无法读取或超过 1 MiB");
                 continue;
             }
             QString xmlError;
@@ -71,7 +72,7 @@ void Definitions::load(const QString &root, const ProjectSnapshot &disk)
             }
             const auto table = data["table"].toString();
             if (table.isEmpty() || !data["entries"].isArray()) {
-                warnings << source + (error.error ? " · " + error.errorString() : " 缺少 table 或 entries");
+                warnings << source + (error.error ? " · " + error.errorString() : tr(" 缺少 table 或 entries"));
                 continue;
             }
             static const QRegularExpression name(R"(^[\p{L}_][\p{L}\p{N}_.-]*\z)");
@@ -81,21 +82,24 @@ void Definitions::load(const QString &root, const ProjectSnapshot &disk)
                 auto d = tables.value(table).value(tag);
                 d.tag = tag;
                 d.source = (d.source.isEmpty() ? "" : d.source + " + ") + source + "  " + data["version"].toString();
-                d.description = obj["description"].toString(d.description);
+                if (obj.contains("description")) d.description = tr(obj["description"].toString().toUtf8());
                 d.value = obj["value"].toString(d.value);
                 d.initial = obj["template"].toString(d.initial.isEmpty() ? tag : d.initial);
+                d.content = obj["content"].toString(d.content);
+                d.order = obj.contains("order") ? obj["order"].toVariant().toInt() : d.order;
+                d.unique = obj.contains("unique") ? obj["unique"].toVariant().toBool() : d.unique;
                 if (obj.contains("required")) d.required = obj["required"].toVariant().toStringList();
                 const auto attrs = obj["attributes"].toObject();
                 bool valid = name.match(tag).hasMatch() && d.initial.section(' ',0,0) == tag
                     && !d.initial.contains('<') && !d.initial.contains('>');
-                QXmlStreamReader xml("<" + d.initial + "/>");
+                QXmlStreamReader xml("<" + d.initial + ">" + d.content + "</" + tag + ">");
                 while (!xml.atEnd()) xml.readNext();
                 for (auto it = attrs.begin(); it != attrs.end(); ++it) {
                     valid &= name.match(it.key()).hasMatch() && it.value().isString();
                     d.attributes[it.key()] = it.value().toString();
                 }
                 if (!valid || xml.hasError()) {
-                    warnings << source + " 无效定义 " + tag;
+                    warnings << source + tr(" 无效定义 ") + tag;
                     continue;
                 }
                 tables[table][tag] = d;
@@ -103,8 +107,8 @@ void Definitions::load(const QString &root, const ProjectSnapshot &disk)
         }
     };
     const auto base = QCoreApplication::applicationDirPath() + "/definitions/";
-    read(QDir(base+"vanilla"), "原版");
-    if (tables.value("root").isEmpty()) warnings << "未找到原版定义库 definitions/vanilla";
+    read(QDir(base+"vanilla"), tr("原版"));
+    if (tables.value("root").isEmpty()) warnings << tr("未找到原版定义库 definitions/vanilla");
     if (disk.pathfinder) read(QDir(base+"pathfinder"), "PF");
     for (const auto &e : disk.mods.entries) {
         if (e.kind == "Language" && !e.name.contains('|')) {
@@ -122,10 +126,10 @@ void Definitions::load(const QString &root, const ProjectSnapshot &disk)
             d.attributes[field] = QStringList{"TargetComp","SourceComp","DestComp"}.contains(field) ? "computer" : e.fieldKinds.value(field,"text");
         if (!e.content.isEmpty()) {
             d.value = e.contentKind;
-            d.description += " · 正文 " + e.content;
+            d.description += tr(" · 正文 ") + e.content;
         }
         if (table == "actions") {
-            if (e.delayable) d.description += " · 延迟生效需要 DelayHost";
+            if (e.delayable) d.description += tr(" · 延迟生效需要 DelayHost");
             d.attributes["Delay"] = "number";
             d.attributes["DelayHost"] = "computer";
         }
@@ -136,17 +140,7 @@ void Definitions::load(const QString &root, const ProjectSnapshot &disk)
             port.attributes.insert({{"Number","number"},{"Display","text"},{"Remove","bool"}});
         }
     }
-    if (!root.isEmpty()) read(QDir(root + "/.hefw/definitions"), "项目");
-}
-
-QStringList Definitions::choices(const QString &table) const
-{
-    QStringList result;
-    for (const auto &d : tables.value(table)) result << d.initial;
-    if (table == "goals" || table == "Computer")
-        for (const auto &d : tables.value(table == "goals" ? "goalTypes" : "admins"))
-            if (d.initial.contains(" type=")) result << d.initial;
-    return result;
+    if (!root.isEmpty()) read(QDir(root + "/.hefw/definitions"), tr("项目"));
 }
 
 Definition Definitions::get(const QString &table, const QString &tag, const QString &type) const
@@ -171,6 +165,8 @@ QString Definitions::scope(QStringList parents)
 {
     if (parents.isEmpty()) return "root";
     if (parents.first() == "ExtensionInfo" || parents.first() == "HacknetExtension") parents[0] = "extension";
+    // 两种写法共用一份定义。
+    if (parents.first() == "person") parents[0] = "Person";
     if (parents.size() == 2 && (parents.first() == "ConditionalActions" ||
         (parents.first() == "CustomFaction" && parents.last() == "Action"))) return "actions";
     if (parents.first() == "mission" && QStringList{"goals","attachments","branchMissions"}.contains(parents.last()))
@@ -333,48 +329,78 @@ static QString argument(const Definitions &defs, QString &kind, QString &value)
     return cmd + ":";
 }
 
+QStringList valueChoices(const GameIndex &index, QString k, QString value, const QString &tag)
+{
+    if (!index.disk) return {};
+    const auto &defs = index.disk->definitions;
+    QStringList out;
+    auto cmd = argument(defs,k,value);
+    if (k == "protocol" || k == "computers") {
+        if (k == "protocol") out = defs.tables.value("Computer.PFPorts").keys();
+        else for (const auto &path : index.computers)
+            if (!path.isEmpty()) out << index.files.value(path).elements.first().attributes.value("id");
+    } else if (k == "bool") out = {"false","true"};
+    else if (k == "function") {
+        for (const auto &d : defs.tables.value("functions"))
+            out << d.tag + (d.value.isEmpty() ? "" : ":");
+    } else if (k == "computer" || k == "faction") {
+        const auto &ids = k == "computer" ? index.computers : index.factions;
+        for (const auto &path : ids)
+            if (!path.isEmpty()) out << index.files.value(path).elements.first().attributes.value("id");
+    } else if (k.startsWith("enum:")) out = k.mid(5).split('|', Qt::SkipEmptyParts);
+    else if (k == "goalTypes" || k == "admins" || k == "executable") out = defs.tables.value(k).keys();
+    else {
+        static const QMap<QString,ResourceKind> types{{"mission",ResourceKind::Mission},{"actions",ResourceKind::Actions},
+            {"script",ResourceKind::HackScript},{"theme",ResourceKind::Theme},{"factionFile",ResourceKind::Faction}};
+        if (types.contains(k)) {
+            for (auto [path,doc] : index.files.asKeyValueRange()) if (doc.kind == types.value(k)) out << path;
+            if (tag == "StartingMission" || tag == "StartingActions" || tag == "nextMission") out << "NONE";
+        } else if (k == "folder") {
+            QSet<QString> seen;
+            for (const auto &path : index.disk->names)
+                for (int cut = path.indexOf('/'); cut > 0; cut = path.indexOf('/', cut + 1))
+                    if (!path.startsWith('.')) seen.insert(path.left(cut));
+            out = QStringList(seen.cbegin(), seen.cend());
+            out.sort(Qt::CaseInsensitive);
+        } else if (k == "flags") {
+            // 项目中设置或检查过的标记。
+            QSet<QString> seen;
+            auto take = [&](const QString &list) {
+                for (const auto &part : list.split(',', Qt::SkipEmptyParts)) if (!part.trimmed().isEmpty()) seen.insert(part.trimmed());
+            };
+            for (const auto &doc : index.files)
+                for (const auto &e : doc.elements) {
+                    for (const auto *key : {"requiredFlags", "Flags", "reqs"}) take(e.attributes.value(key));
+                    for (const auto &call : {e.text.trimmed(), e.attributes.value("FunctionName")})
+                        if (call.startsWith("addFlags:")) take(call.mid(9));
+                }
+            out = QStringList(seen.cbegin(), seen.cend());
+            out.sort(Qt::CaseInsensitive);
+        } else if (k == "file" || k == "music" || k == "image") {
+            for (auto [lower,path] : index.disk->names.asKeyValueRange())
+                if (!lower.startsWith(".hefw/") && !lower.endsWith(".hefw") &&
+                    (k == "file" || (k == "music" ? lower.endsWith(".ogg") :
+                     lower.endsWith(".jpg") || lower.endsWith(".png")))) out << path;
+        }
+    }
+    for (auto &s : out) s.prepend(cmd);
+    return out;
+}
+
 QStringList XmlCursor::candidates(const GameIndex &index) const
 {
     if (!index.disk || part == None) return {};
     const auto &defs = index.disk->definitions;
     QStringList out;
     auto k = kind(defs);
-    QString filter = prefix;
     if (part == Tag) out = defs.tables.value(table).keys();
     else if (part == Closing) out << tag;
     else if (part == Attribute) {
         out = defs.get(table,tag,type).attributes.keys();
         for (const auto &field : used) if (field != key) out.removeAll(field);
     } else {
-        auto cmd = argument(defs,k,filter);
-        if (k == "protocol" || k == "computers") {
-            if (k == "protocol") out = defs.tables.value("Computer.PFPorts").keys();
-            else for (const auto &path : index.computers)
-                if (!path.isEmpty()) out << index.files.value(path).elements.first().attributes.value("id");
-        } else if (k == "bool") out = {"false","true"};
-        else if (k == "function") {
-            for (const auto &d : defs.tables.value("functions"))
-                out << d.tag + (d.value.isEmpty() ? "" : ":");
-        } else if (k == "computer" || k == "faction") {
-            const auto &ids = k == "computer" ? index.computers : index.factions;
-            for (const auto &path : ids)
-                if (!path.isEmpty()) out << index.files.value(path).elements.first().attributes.value("id");
-        } else if (k.startsWith("enum:")) out = k.mid(5).split('|', Qt::SkipEmptyParts);
-        else if (k == "goalTypes" || k == "admins" || k == "executable") out = defs.tables.value(k).keys();
-        else {
-            static const QMap<QString,ResourceKind> types{{"mission",ResourceKind::Mission},{"actions",ResourceKind::Actions},
-                {"script",ResourceKind::HackScript},{"theme",ResourceKind::Theme},{"factionFile",ResourceKind::Faction}};
-            if (types.contains(k)) {
-                for (auto [path,doc] : index.files.asKeyValueRange()) if (doc.kind == types.value(k)) out << path;
-                if (tag == "StartingMission" || tag == "StartingActions" || tag == "nextMission") out << "NONE";
-            } else if (k == "file" || k == "music" || k == "image") {
-                for (auto [lower,path] : index.disk->names.asKeyValueRange())
-                    if (!lower.startsWith(".hefw/") && !lower.endsWith(".hefw") &&
-                        (k == "file" || (k == "music" ? lower.endsWith(".ogg") :
-                         lower.endsWith(".jpg") || lower.endsWith(".png")))) out << path;
-            }
-        }
-        for (auto &s : out) s = cmd + s.toHtmlEscaped().replace("'","&apos;");
+        out = valueChoices(index,k,prefix,tag);
+        for (auto &s : out) s = s.toHtmlEscaped().replace("'","&apos;");
     }
     out.removeIf([&](const QString &s){ return s.isEmpty() || s.contains('\n') || s.contains('\r')
         || !s.startsWith(prefix,Qt::CaseInsensitive); });
@@ -395,24 +421,23 @@ QString resolveValue(const GameIndex &index, QString kind, QString value)
     return {};
 }
 
-void indexDefinitions(GameIndex &index)
+void indexDefinitions(const GameIndex &index, const QString &path, GameResource &doc)
 {
     const auto &defs = index.disk->definitions;
-    for (const auto &msg : defs.warnings) index.reports.append({{},1,"定义库 · " + msg,false});
-    for (auto [path,doc] : index.files.asKeyValueRange()) {
-        if (doc.kind == ResourceKind::HackScript || doc.malformed) continue;
+    {
+        if (doc.kind == ResourceKind::HackScript || doc.malformed) return;
         for (auto &e : doc.elements) {
             const auto table = Definitions::scope(doc,e);
             const auto d = defs.get(table,e.tag,e.attributes.value("type"));
             if (d.tag.isEmpty()) continue;
             for (const auto &field : d.required)
                 if (e.attributes.value(field).trimmed().isEmpty() && !(field == "id" && (doc.kind == ResourceKind::Computer || doc.kind == ResourceKind::Faction)) && !(field == "type" && e.role == Role::Goal))
-                    index.reports.append({path,e.line,e.tag + " 缺少属性 " + field,false});
+                    doc.gaps.append({path,e.line,"attribute.missing",e.tag + tr(" 缺少属性 ") + field});
             auto add = [&](QString key, QString kind, QString value) {
                 const auto target = resolveValue(index,kind,value);
                 if (target.isEmpty() || target == e.target || e.links.values().contains(target)) return;
                 e.links[key] = target;
-                index.callers.insert(target,path);
+                doc.edges.append(target);
             };
             if (!d.value.isEmpty()) add(e.tag,d.value,e.text);
             for (auto [field,value] : std::as_const(e.attributes).asKeyValueRange())

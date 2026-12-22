@@ -7,7 +7,27 @@
       "template": "link comp=\"\"",
       "attributes": {
         "comp": "computer"
-      }
+      },
+      "description": "附带节点链接，点击后在地图上显示"
+    },
+    {
+      "tag": "account",
+      "attributes": {
+        "comp": "computer",
+        "user": "text",
+        "pass": "text"
+      },
+      "description": "附带账户",
+      "template": "account comp=\"\" user=\"\" pass=\"\""
+    },
+    {
+      "tag": "note",
+      "attributes": {
+        "title": "text"
+      },
+      "description": "附带便签",
+      "template": "note title=\"\"",
+      "value": "body"
     }
   ]
 }

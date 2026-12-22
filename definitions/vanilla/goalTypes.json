@@ -3,54 +3,145 @@
   "version": "5.069",
   "entries": [
     {
-      "tag": "filedeletion"
+      "tag": "filedeletion",
+      "attributes": {
+        "target": "computer",
+        "path": "text",
+        "file": "text"
+      },
+      "description": "删除文件"
     },
     {
-      "tag": "clearfolder"
+      "tag": "clearfolder",
+      "attributes": {
+        "target": "computer",
+        "path": "text"
+      },
+      "description": "清空文件夹"
     },
     {
-      "tag": "filedownload"
+      "tag": "filedownload",
+      "attributes": {
+        "target": "computer",
+        "path": "text",
+        "file": "text"
+      },
+      "description": "下载文件"
     },
     {
-      "tag": "filechange"
+      "tag": "filechange",
+      "attributes": {
+        "target": "computer",
+        "path": "text",
+        "file": "text",
+        "keyword": "text",
+        "removal": "bool",
+        "caseSensitive": "bool"
+      },
+      "description": "文件中出现或去除关键字"
     },
     {
-      "tag": "getadmin"
+      "tag": "getadmin",
+      "attributes": {
+        "target": "computer"
+      },
+      "description": "取得管理员权限"
     },
     {
       "tag": "getstring",
-      "attributes": { "target": "text" }
+      "attributes": {
+        "target": "text"
+      },
+      "description": "在回复中填写指定文字"
     },
     {
-      "tag": "delay"
+      "tag": "delay",
+      "attributes": {
+        "time": "number"
+      },
+      "description": "等待一段时间"
     },
     {
       "tag": "hasflag",
-      "attributes": { "target": "text" }
+      "attributes": {
+        "target": "text"
+      },
+      "description": "具有标记"
     },
     {
-      "tag": "fileupload"
+      "tag": "fileupload",
+      "attributes": {
+        "target": "computer",
+        "path": "text",
+        "file": "text",
+        "destTarget": "computer",
+        "destPath": "text",
+        "decrypt": "bool",
+        "decryptPass": "text"
+      },
+      "description": "把文件上传到另一个节点"
     },
     {
-      "tag": "adddegree"
+      "tag": "adddegree",
+      "attributes": {
+        "owner": "text",
+        "degree": "text",
+        "uni": "text",
+        "gpa": "number"
+      },
+      "description": "添加学历"
     },
     {
-      "tag": "wipedegrees"
+      "tag": "wipedegrees",
+      "attributes": {
+        "owner": "text"
+      },
+      "description": "清除学历"
     },
     {
-      "tag": "removeDeathRowRecord"
+      "tag": "removeDeathRowRecord",
+      "attributes": {
+        "name": "text",
+        "fname": "text",
+        "lname": "text"
+      },
+      "description": "删除死囚记录"
     },
     {
-      "tag": "modifyDeathRowRecord"
+      "tag": "modifyDeathRowRecord",
+      "attributes": {
+        "name": "text",
+        "fname": "text",
+        "lname": "text"
+      },
+      "description": "修改死囚记录"
     },
     {
-      "tag": "sendemail"
+      "tag": "sendemail",
+      "attributes": {
+        "mailServer": "computer",
+        "recipient": "text",
+        "subject": "text"
+      },
+      "description": "发送邮件"
     },
     {
-      "tag": "databaseentrychange"
+      "tag": "databaseentrychange",
+      "attributes": {
+        "comp": "computer",
+        "operation": "text",
+        "fieldName": "text",
+        "targetValue": "text",
+        "recordName": "text"
+      },
+      "description": "修改数据库记录"
     },
     {
-      "tag": "getadminpasswordstring"
+      "tag": "getadminpasswordstring",
+      "attributes": {
+        "target": "computer"
+      },
+      "description": "在回复中填写管理员密码"
     }
   ]
 }

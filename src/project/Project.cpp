@@ -6,6 +6,7 @@
 #include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QXmlStreamWriter>
 
 namespace hefw {
@@ -18,35 +19,23 @@ QString tr(const char *message)
     return QCoreApplication::translate("Project", message);
 }
 
-QByteArray entryXml(const QString &name)
+template<typename F> QByteArray document(F write)
 {
     QByteArray data;
     QXmlStreamWriter xml(&data);
     xml.setAutoFormatting(true);
     xml.writeStartDocument();
-    xml.writeStartElement("ExtensionInfo");
-    xml.writeTextElement("Name", name);
-    xml.writeTextElement("AllowSaves", "true");
-    xml.writeTextElement("StartingMission", kMission);
-    xml.writeTextElement("StartingActions", "NONE");
-    xml.writeTextElement("HasIntroStartup", "false");
-    xml.writeEndElement();
+    write(xml);
     xml.writeEndDocument();
     return data;
 }
 
-constexpr auto kStartXml = R"(<?xml version="1.0" encoding="UTF-8"?>
-<mission activeCheck="false">
-    <goals></goals>
-    <nextMission>NONE</nextMission>
-    <email>
-        <sender>Operator</sender>
-        <subject>Connection established</subject>
-        <body>Your terminal is online.</body>
-        <attachments></attachments>
-    </email>
-</mission>
-)";
+// 游戏把 ID 用作文件名和引用，只接受不含分隔符的写法。
+bool plainId(const QString &id)
+{
+    static const QRegularExpression valid(R"(^[\p{L}\p{N}_][\p{L}\p{N}_.-]*$)");
+    return valid.match(id).hasMatch() && !id.endsWith('.');
+}
 
 // 只允许创建新文件，失败时不删除同名的既有文件。
 QString writeNew(const QString &path, const QByteArray &data)
@@ -62,7 +51,7 @@ QString writeNew(const QString &path, const QByteArray &data)
     return {};
 }
 
-Project initialize(const QString &directory, bool create, bool pf)
+Project initialize(const QString &directory, bool create, bool pf, ProjectSetup setup = {})
 {
     QDir root(directory);
     if (directory.isEmpty() || !root.exists() || root.isRoot() || !root.isReadable())
@@ -90,20 +79,25 @@ Project initialize(const QString &directory, bool create, bool pf)
             root.rmdir(folder);
         return Project{{}, error};
     };
+    if (setup.name.trimmed().isEmpty()) setup.name = root.dirName();
+    if (const auto problem = setup.problem(); !problem.isEmpty())
+        return {{}, problem};
+    const auto contents = setup.files();
     QStringList paths{"Nodes", "Missions"};
     if (pf)
         paths << "Plugins" << "Plugins/Configs";
+    for (const auto &path : contents.keys())
+        if (const auto folder = path.section('/', 0, -2); !folder.isEmpty() && !paths.contains(folder)) paths << folder;
     for (const auto &folder : paths) {
         if (!root.mkdir(folder))
             return rollback(tr("无法创建目录 %1").arg(root.filePath(folder)));
         folders.prepend(folder);
     }
-    for (const auto &path : {root.filePath(kMission), root.filePath(kEntry)}) {
-        const auto error = writeNew(path, path.endsWith(kEntry) ? entryXml(root.dirName())
-                                                                 : QByteArray(kStartXml));
+    for (const auto &[path, content] : contents.asKeyValueRange()) {
+        const auto error = writeNew(root.filePath(path), content);
         if (!error.isEmpty())
             return rollback(error);
-        files.append(path);
+        files.append(root.filePath(path));
     }
     const auto error = writeNew(file, data);
     if (!error.isEmpty())
@@ -112,9 +106,100 @@ Project initialize(const QString &directory, bool create, bool pf)
 }
 }
 
+QString ProjectSetup::problem() const
+{
+    if (std::none_of(name.cbegin(), name.cend(), [](QChar c) { return c.isLetterOrNumber(); }))
+        return tr("扩展名称至少需要一个字母或数字。");
+    if (!nodeId.isEmpty() && !plainId(nodeId)) return tr("节点 ID 只能使用字母、数字、下划线、点和短横线。");
+    if (!factionId.isEmpty() && !plainId(factionId)) return tr("阵营 ID 只能使用字母、数字、下划线、点和短横线。");
+    if (nodeId.compare("playerComp", Qt::CaseInsensitive) == 0) return tr("playerComp 是玩家自己的计算机，请使用其他节点 ID。");
+    return {};
+}
+
+QMap<QString, QByteArray> ProjectSetup::files() const
+{
+    QMap<QString, QByteArray> result;
+    const auto node = "Nodes/" + nodeId + ".xml", group = "Factions/" + factionId + ".xml";
+    constexpr auto start = "Actions/Start.xml";
+    // 元素之间必须留有空白。游戏读完一个字段后会跳过紧接着的标签。
+    result.insert(kEntry, document([&](QXmlStreamWriter &xml) {
+        xml.writeStartElement("ExtensionInfo");
+        xml.writeTextElement("Name", name.trimmed());
+        if (!language.isEmpty()) xml.writeTextElement("Language", language);
+        if (!description.trimmed().isEmpty()) xml.writeTextElement("Description", description.trimmed());
+        xml.writeTextElement("AllowSaves", saves ? "true" : "false");
+        if (!nodeId.isEmpty()) xml.writeTextElement("StartingVisibleNodes", nodeId);
+        xml.writeTextElement("StartingMission", kMission);
+        xml.writeTextElement("StartingActions", actions ? start : "NONE");
+        if (!factionId.isEmpty()) xml.writeTextElement("Faction", group);
+        if (!theme.isEmpty()) xml.writeTextElement("StartingTheme", theme);
+        xml.writeTextElement("HasIntroStartup", intro ? "true" : "false");
+        xml.writeEndElement();
+    }));
+    result.insert(kMission, document([&](QXmlStreamWriter &xml) {
+        xml.writeStartElement("mission");
+        xml.writeAttribute("activeCheck", "false");
+        xml.writeStartElement("goals");
+        xml.writeEndElement();
+        xml.writeTextElement("nextMission", "NONE");
+        xml.writeStartElement("email");
+        xml.writeTextElement("sender", sender);
+        xml.writeTextElement("subject", subject);
+        xml.writeTextElement("body", body);
+        xml.writeStartElement("attachments");
+        if (!nodeId.isEmpty()) {
+            xml.writeStartElement("link");
+            xml.writeAttribute("comp", nodeId);
+            xml.writeEndElement();
+        }
+        xml.writeEndElement();
+        xml.writeEndElement();
+        xml.writeEndElement();
+    }));
+    if (!nodeId.isEmpty())
+        result.insert(node, document([&](QXmlStreamWriter &xml) {
+            xml.writeStartElement("Computer");
+            xml.writeAttribute("id", nodeId);
+            xml.writeAttribute("name", nodeName.trimmed().isEmpty() ? nodeId : nodeName.trimmed());
+            xml.writeAttribute("security", "1");
+            xml.writeAttribute("allowsDefaultBootModule", "true");
+            xml.writeTextElement("ports", "22");
+            xml.writeStartElement("portsForCrack");
+            xml.writeAttribute("val", "1");
+            xml.writeEndElement();
+            xml.writeEndElement();
+        }));
+    if (!factionId.isEmpty())
+        result.insert(group, document([&](QXmlStreamWriter &xml) {
+            xml.writeStartElement("CustomFaction");
+            xml.writeAttribute("id", factionId);
+            xml.writeAttribute("name", factionName.trimmed().isEmpty() ? factionId : factionName.trimmed());
+            xml.writeAttribute("playerVal", "0");
+            xml.writeCharacters("\n");
+            xml.writeEndElement();
+        }));
+    if (actions)
+        result.insert(start, document([&](QXmlStreamWriter &xml) {
+            xml.writeStartElement("ConditionalActions");
+            xml.writeStartElement("Instantly");
+            xml.writeCharacters("\n");
+            xml.writeEndElement();
+            xml.writeEndElement();
+        }));
+    if (intro) result.insert("Intro.txt", introText.trimmed().toUtf8() + "\n");
+    return result;
+}
+
 Project Project::create(const QString &directory, bool pf)
 {
-    return initialize(directory, true, pf);
+    ProjectSetup setup;
+    setup.pathfinder = pf;
+    return create(directory, setup);
+}
+
+Project Project::create(const QString &directory, const ProjectSetup &setup)
+{
+    return initialize(directory, true, setup.pathfinder, setup);
 }
 
 Project Project::importExtension(const QString &directory, bool pf)
@@ -134,8 +219,11 @@ Project Project::open(const QString &file)
     if (!doc.isObject() || doc["version"].toInt() != 1)
         return {{}, tr("项目配置损坏或版本不受支持。")};
     const bool pf = doc["target"].toString() == "pathfinder";
-    if (!pf && doc["target"].toString() != "vanilla")
-        return {{}, tr("目标环境缺失或不受支持。")};
+    if (!pf && doc["target"].toString() != "vanilla") {
+        const bool missing = doc["target"].isUndefined() || doc["target"].isNull() || doc["target"].toString("?").isEmpty();
+        return {{}, missing ? tr("项目配置没有写明目标环境。")
+                            : tr("不支持目标环境 %1，可能由更新版本创建。").arg(doc["target"].toVariant().toString()), false, missing};
+    }
     if (!QFileInfo(info.dir().filePath(kEntry)).isFile())
         return {{}, tr("项目目录缺少 ExtensionInfo.xml。")};
     return {info.absoluteFilePath(), {}, pf};
@@ -144,7 +232,7 @@ Project Project::open(const QString &file)
 QString Project::changeTarget(const QString &file, bool pf)
 {
     const auto project = open(file);
-    if (!project.error.isEmpty() || project.pathfinder == pf)
+    if (!project.targetMissing && (!project.error.isEmpty() || project.pathfinder == pf))
         return project.error;
     QFile input(file);
     if (!input.open(QIODevice::ReadOnly))

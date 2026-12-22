@@ -1,6 +1,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include "ScintillaEditor.h"
+#include "Theme.h"
 
 #include <QInputMethodEvent>
 #include <QMessageBox>
@@ -10,9 +11,6 @@
 namespace hefw {
 namespace {
 constexpr int kErrorIndicator = 10;
-constexpr int kBackground = 0x1c1a19;
-constexpr int kMargin = 0x22201f;
-constexpr int kForeground = 0xe0dedb;
 }
 
 ScintillaEditor::ScintillaEditor(QWidget *parent) : ScintillaEditBase(parent)
@@ -21,48 +19,33 @@ ScintillaEditor::ScintillaEditor(QWidget *parent) : ScintillaEditBase(parent)
     send(SCI_SETCODEPAGE, SC_CP_UTF8);
     sends(SCI_STYLESETFONT, STYLE_DEFAULT, "Consolas");
     send(SCI_STYLESETSIZE, STYLE_DEFAULT, 11);
-    send(SCI_STYLESETFORE, STYLE_DEFAULT, kForeground);
-    send(SCI_STYLESETBACK, STYLE_DEFAULT, kBackground);
-    send(SCI_STYLECLEARALL);
-    send(SCI_STYLESETFORE, STYLE_LINENUMBER, 0x908881);
-    send(SCI_STYLESETBACK, STYLE_LINENUMBER, kMargin);
+    restyle();
     send(SCI_SETMARGINTYPEN, 0, SC_MARGIN_NUMBER);
     send(SCI_SETMARGINWIDTHN, 1, 0);
-    send(SCI_SETMARGINLEFT, 0, 6);
-    send(SCI_SETCARETFORE, 0xffffff);
+    send(SCI_SETMARGINLEFT, 0, 8);
     send(SCI_SETCARETLINEVISIBLE, 1);
-    send(SCI_SETCARETLINEBACK, 0x292724);
-    send(SCI_SETSELBACK, 1, 0x705646);
     send(SCI_SETTABWIDTH, 4);
     send(SCI_SETUSETABS, 0);
     send(SCI_SETINDENT, 4);
     send(SCI_SETSCROLLWIDTH, 1);
     send(SCI_SETSCROLLWIDTHTRACKING, 1);
-    send(SCI_SETEXTRAASCENT, 2);
-    send(SCI_SETEXTRADESCENT, 2);
-    send(SCI_STYLESETFORE, XmlDocument::Tag, 0xdab888);
-    send(SCI_STYLESETFORE, XmlDocument::Attribute, 0x8dbbd5);
-    send(SCI_STYLESETFORE, XmlDocument::Value, 0x92c6aa);
-    send(SCI_STYLESETFORE, XmlDocument::Comment, 0x919087);
-    send(SCI_STYLESETFORE, XmlDocument::CData, 0xb2b4ca);
-    send(SCI_STYLESETFORE, XmlDocument::Entity, 0xd49ecc);
+    send(SCI_SETEXTRAASCENT, 3);
+    send(SCI_SETEXTRADESCENT, 3);
     send(SCI_INDICSETSTYLE, kErrorIndicator, INDIC_SQUIGGLE);
-    send(SCI_INDICSETFORE, kErrorIndicator, 0x7272ff);
     send(SCI_SETMARGINTYPEN, 2, SC_MARGIN_SYMBOL);
     send(SCI_SETMARGINMASKN, 2, SC_MASK_FOLDERS);
     send(SCI_SETMARGINSENSITIVEN, 2, 1);
-    send(SCI_SETFOLDMARGINCOLOUR, 1, kMargin);
-    send(SCI_SETFOLDMARGINHICOLOUR, 1, kMargin);
     for (int i = SC_MARKNUM_FOLDEREND; i <= SC_MARKNUM_FOLDEROPEN; ++i) {
         send(SCI_MARKERDEFINE, i, i == SC_MARKNUM_FOLDER ? SC_MARK_ARROW :
              i == SC_MARKNUM_FOLDEROPEN ? SC_MARK_ARROWDOWN : SC_MARK_EMPTY);
-        send(SCI_MARKERSETFORE, i, 0x948e88);
-        send(SCI_MARKERSETBACK, i, 0x948e88);
     }
     send(SCI_SETAUTOMATICFOLD, SC_AUTOMATICFOLD_CLICK | SC_AUTOMATICFOLD_SHOW | SC_AUTOMATICFOLD_CHANGE);
     // 由标签容器统一调度撤销，禁止原生菜单绕过跨文件顺序。
     send(SCI_USEPOPUP, SC_POPUP_NEVER);
     send(SCI_CLEARCMDKEY, SCK_BACK | (SCMOD_ALT << 16));
+    // Ctrl+L 用于在流程图中定位，Scintilla 默认会剪切整行。
+    send(SCI_CLEARCMDKEY, 'L' | (SCMOD_CTRL << 16));
+    connect(theme::notifier(), &theme::Notifier::changed, this, &ScintillaEditor::restyle);
     m_delay.setSingleShot(true);
     m_delay.setInterval(300);
     connect(&m_delay, &QTimer::timeout, this, &ScintillaEditor::parse);
@@ -95,6 +78,34 @@ ScintillaEditor::ScintillaEditor(QWidget *parent) : ScintillaEditBase(parent)
     });
     connect(this, &ScintillaEditBase::savePointChanged, this, &ScintillaEditor::dirtyChanged);
     connect(this, &ScintillaEditBase::linesAdded, this, &ScintillaEditor::updateMargin);
+}
+
+void ScintillaEditor::restyle()
+{
+    using theme::bgr;
+    const int kBackground = bgr(theme::kCanvas), kForeground = bgr(theme::kText), folder = bgr(theme::kMuted);
+    send(SCI_STYLESETFORE, STYLE_DEFAULT, kForeground);
+    send(SCI_STYLESETBACK, STYLE_DEFAULT, kBackground);
+    // 清除会把所有样式重置为默认样式，须先于其余颜色。
+    send(SCI_STYLECLEARALL);
+    send(SCI_STYLESETFORE, STYLE_LINENUMBER, bgr(theme::kDisabled));
+    send(SCI_STYLESETBACK, STYLE_LINENUMBER, kBackground);
+    send(SCI_SETCARETFORE, bgr(theme::kAccentHover));
+    send(SCI_SETCARETLINEBACK, bgr(theme::kPanel));
+    send(SCI_SETSELBACK, 1, bgr(theme::mix(theme::kBlue, theme::kCanvas, .32)));
+    send(SCI_STYLESETFORE, XmlDocument::Tag, bgr(theme::kBlue));
+    send(SCI_STYLESETFORE, XmlDocument::Attribute, bgr(theme::mix(theme::kAccent, theme::kText, .55)));
+    send(SCI_STYLESETFORE, XmlDocument::Value, bgr(theme::kGreen));
+    send(SCI_STYLESETFORE, XmlDocument::Comment, bgr(theme::mix(theme::kMuted, theme::kCanvas, .82)));
+    send(SCI_STYLESETFORE, XmlDocument::CData, bgr(theme::mix(theme::kRed, theme::kText, .4)));
+    send(SCI_STYLESETFORE, XmlDocument::Entity, bgr(theme::kViolet));
+    send(SCI_INDICSETFORE, kErrorIndicator, bgr(theme::kRed));
+    send(SCI_SETFOLDMARGINCOLOUR, 1, kBackground);
+    send(SCI_SETFOLDMARGINHICOLOUR, 1, kBackground);
+    for (int i = SC_MARKNUM_FOLDEREND; i <= SC_MARKNUM_FOLDEROPEN; ++i) {
+        send(SCI_MARKERSETFORE, i, folder);
+        send(SCI_MARKERSETBACK, i, folder);
+    }
 }
 
 void ScintillaEditor::updateMargin()

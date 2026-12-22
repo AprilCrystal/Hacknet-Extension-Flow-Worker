@@ -12,7 +12,9 @@
         "name": "text",
         "ip": "text",
         "security": "number",
-        "allowsDefaultBootModule": "bool"
+        "allowsDefaultBootModule": "bool",
+        "type": "enum:1|2|3|4|5|empty",
+        "icon": "enum:laptop|chip|kellis|tablet|ePhone|ePhone2|Psylance|PacificAir|Alchemist|DLCLaptop|DLCPC1|DLCPC2|DLCServer"
       },
       "description": "网络节点，使用 id 供动作和任务引用",
       "required": [
@@ -22,7 +24,8 @@
     {
       "tag": "mission",
       "attributes": {
-        "activeCheck": "bool"
+        "activeCheck": "bool",
+        "shouldIgnoreSenderVerification": "bool"
       },
       "description": "任务定义"
     },
@@ -34,7 +37,9 @@
       "attributes": {
         "id": "id",
         "name": "text",
-        "playerVal": "number"
+        "playerVal": "number",
+        "neededVal": "number",
+        "playerHasPassed": "bool"
       },
       "description": "自定义阵营",
       "required": [
@@ -42,13 +47,37 @@
       ]
     },
     {
-      "tag": "Faction"
+      "tag": "Faction",
+      "attributes": {
+        "id": "id",
+        "name": "text",
+        "neededVal": "number",
+        "playerVal": "number",
+        "playerHasPassed": "bool"
+      },
+      "description": "自定义阵营"
     },
     {
-      "tag": "HubFaction"
+      "tag": "HubFaction",
+      "attributes": {
+        "id": "id",
+        "name": "text",
+        "neededVal": "number",
+        "playerVal": "number",
+        "playerHasPassed": "bool"
+      },
+      "description": "自定义阵营"
     },
     {
-      "tag": "EntropyFaction"
+      "tag": "EntropyFaction",
+      "attributes": {
+        "id": "id",
+        "name": "text",
+        "neededVal": "number",
+        "playerVal": "number",
+        "playerHasPassed": "bool"
+      },
+      "description": "自定义阵营"
     },
     {
       "tag": "CustomTheme"
@@ -60,8 +89,11 @@
         "handle": "text",
         "firstName": "text",
         "lastName": "text",
-        "isMale": "bool"
-      }
+        "isMale": "bool",
+        "isHacker": "bool",
+        "forceHasNeopals": "bool"
+      },
+      "description": "人物档案，学历和医疗数据库会用到"
     },
     {
       "tag": "person",
@@ -70,8 +102,11 @@
         "handle": "text",
         "firstName": "text",
         "lastName": "text",
-        "isMale": "bool"
-      }
+        "isMale": "bool",
+        "isHacker": "bool",
+        "forceHasNeopals": "bool"
+      },
+      "description": "人物档案，学历和医疗数据库会用到"
     }
   ]
 }

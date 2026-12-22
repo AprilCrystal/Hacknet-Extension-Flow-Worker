@@ -1,4 +1,5 @@
 #include "XmlAssist.h"
+#include "game/Text.h"
 #include <QRegularExpression>
 #include "FileTabs.h"
 #include "ScintillaEditor.h"
@@ -23,20 +24,12 @@ struct Browser : QDialog {
     Browser(QWidget *owner, QString title, QStringList columns) : QDialog(owner) {
         setAttribute(Qt::WA_DeleteOnClose);
         setWindowTitle(title);
-        setStyleSheet(R"(
-            QDialog { background: #1a1b1e; }
-            QTreeWidget, QTextBrowser, QLineEdit { color: #d1d1d2; background: #232427; border: 1px solid #37383b; }
-            QTreeWidget::item { height: 25px; }
-            QTreeWidget::item:selected { background: #514333; color: white; }
-            QHeaderView::section { color: #bcc0c6; background: #292a2d; border: none; padding: 5px; }
-            QLineEdit { padding: 6px; }
-            QLineEdit:focus { border: 1px solid #b58b51; }
-            QTextBrowser { padding: 4px; }
-        )");
         resize(780,480);
         auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(12,12,12,12);
+        layout->setSpacing(8);
         layout->addWidget(search);
-        search->setPlaceholderText("筛选名称、文件或字段…");
+        search->setPlaceholderText(tr("筛选名称、文件或字段…"));
         search->setClearButtonEnabled(true);
         layout->addWidget(list);
         list->setHeaderLabels(columns);
@@ -90,7 +83,7 @@ static const GameIndex &assistanceIndex(FileTabs *tabs)
 
 void XmlAssist::library(FileTabs *tabs, QString table, QString name)
 {
-    auto *dialog = new Browser(tabs,"XML 定义库",{"名称","所属范围","定义来源"});
+    auto *dialog = new Browser(tabs,tr("XML 定义库"),{tr("名称"),tr("所属范围"),tr("定义来源")});
     dialog->setObjectName("definitionLibrary");
     connect(tabs,&FileTabs::rootChanged,dialog,&QDialog::close);
     connect(tabs,&FileTabs::diskChanged,dialog,&QDialog::close);
@@ -168,9 +161,9 @@ void XmlAssist::menu(QMenu &menu, QPoint point)
 {
     int pos = edit->send(SCI_POSITIONFROMPOINTCLOSE,point.x(),point.y());
     if (pos < 0) pos = edit->send(SCI_GETCURRENTPOS);
-    menu.addAction("转到定义\tF12",this,[this,pos]{ lookup(pos,false); });
-    menu.addAction("查找所有引用\tShift+F12",this,[this,pos]{ lookup(pos,true); });
-    menu.addAction("触发补全\tCtrl+Space",this,[this]{ complete(); });
+    menu.addAction(tr("转到定义\tF12"),this,[this,pos]{ lookup(pos,false); });
+    menu.addAction(tr("查找所有引用\tShift+F12"),this,[this,pos]{ lookup(pos,true); });
+    menu.addAction(tr("触发补全\tCtrl+Space"),this,[this]{ complete(); });
     menu.addSeparator();
 }
 
@@ -265,13 +258,13 @@ void XmlAssist::lookup(int position, bool references, bool hover)
             if (!index.files.value(target).elements.isEmpty()) tabs->locate({target,0});
             else tabs->openFile(QDir(tabs->projectRoot()).filePath(target));
         } else if (onValue && QStringList{"computer","faction","mission","actions","script","file","theme","music","image","factionFile"}.contains(kind))
-            hint("项目中未找到唯一目标 · " + value);
+            hint(tr("项目中未找到唯一目标 · ") + value);
         else if (!d.tag.isEmpty()) library(tabs,table,name);
-        else hint("未找到定义 · " + c.tag);
+        else hint(tr("未找到定义 · ") + c.tag);
         return;
     }
 
-    auto *dialog = new Browser(tabs,"引用 · " + (target.isEmpty() ? name : target),{"文件","行 / 元素","源码"});
+    auto *dialog = new Browser(tabs,tr("引用 · ") + (target.isEmpty() ? name : target),{tr("文件"),tr("行 / 元素"),tr("源码")});
     dialog->setObjectName("xmlReferences");
     for (auto [file,resource] : index.files.asKeyValueRange()) {
         for (const auto &e : resource.elements) {
@@ -298,7 +291,7 @@ void XmlAssist::lookup(int position, bool references, bool hover)
     }
     if (!dialog->list->topLevelItemCount()) {
         dialog->deleteLater();
-        hint("未找到引用");
+        hint(tr("未找到引用"));
         return;
     }
     const auto snapshot = index.disk;

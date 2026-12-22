@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Theme.h"
 #include <QMainWindow>
 #include <QSet>
 
@@ -9,6 +10,7 @@ class QLabel;
 
 namespace hefw {
 class FileTabs;
+class TerminalPanel;
 
 class MainWindow final : public QMainWindow
 {
@@ -18,6 +20,11 @@ public:
     explicit MainWindow(QSettings &workspace, QWidget *parent = nullptr);
     void openProject(const QString &file);
     void openFile(const QString &path);
+    // 打开重命名对话框，path 为项目内文件或文件夹的绝对路径。
+    void renameResource(const QString &path);
+    void deleteResource(const QString &path);
+    void setAppearance(const QString &name, const theme::Colors &colors);
+    bool applyGameTheme(const QString &path, const QString &name);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -28,6 +35,7 @@ protected:
 
 private:
     FileTabs *m_tabs = nullptr;
+    TerminalPanel *m_terminal = nullptr;
     void initializeProject(bool create);
     void setProject(const QString &file, bool pf = false);
     QString m_projectFile;

@@ -6,15 +6,28 @@
       "tag": "user",
       "template": "user name=\"\"",
       "attributes": {
-        "name": "text"
-      }
+        "name": "text",
+        "color": "color"
+      },
+      "description": "频道成员和名字颜色"
     },
     {
       "tag": "post",
       "template": "post user=\"\"",
       "attributes": {
         "user": "text"
-      }
+      },
+      "description": "已有的聊天内容",
+      "value": "body"
+    },
+    {
+      "tag": "agent",
+      "attributes": {
+        "name": "text",
+        "color": "color"
+      },
+      "description": "频道成员和名字颜色",
+      "template": "agent name=\"\""
     }
   ]
 }

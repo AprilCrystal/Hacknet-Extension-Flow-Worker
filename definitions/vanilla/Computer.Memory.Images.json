@@ -1,0 +1,10 @@
+{
+  "table": "Computer.Memory.Images",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Image",
+      "value": "image"
+    }
+  ]
+}

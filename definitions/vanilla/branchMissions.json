@@ -4,7 +4,8 @@
   "entries": [
     {
       "tag": "branch",
-      "value": "mission"
+      "value": "mission",
+      "description": "分支任务"
     }
   ]
 }

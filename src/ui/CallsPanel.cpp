@@ -1,5 +1,8 @@
 #include "CallsPanel.h"
+#include "DeleteDialog.h"
+#include "EntryDialog.h"
 #include "FileTabs.h"
+#include "Theme.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -35,7 +38,6 @@ CallsPanel::CallsPanel(FileTabs *tabs, QTabWidget *inspector, QTabWidget *output
     setColumnWidth(0, 255);
     setColumnWidth(2, 52);
     setSelectionBehavior(SelectRows);
-    setStyleSheet("QTreeWidget::item { height:23px; } QTreeWidget::item:selected { background:#514333; }");
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &QWidget::customContextMenuRequested, this, [this](QPoint pos) {
         auto *item = itemAt(pos);
@@ -58,7 +60,7 @@ CallsPanel::CallsPanel(FileTabs *tabs, QTabWidget *inspector, QTabWidget *output
             menu.addAction(tr("剪切条目"), this, [this] { copyRows(true); });
             menu.addAction(tr("删除条目"), this, &CallsPanel::removeRows);
         }
-        menu.addAction(tr("粘贴条目"), this, [this, ref] { pasteRows(ref); })->setEnabled(!m_copies.isEmpty());
+        menu.addAction(tr("粘贴条目"), this, [this, ref] { pasteRows(ref); })->setEnabled(!m_tabs->clip.copies.isEmpty());
         menu.exec(viewport()->mapToGlobal(pos));
     });
     connect(this, &QTreeWidget::itemActivated, this, [this](auto *item) { m_tabs->locate(refOf(item)); });
@@ -79,8 +81,9 @@ CallsPanel::CallsPanel(FileTabs *tabs, QTabWidget *inspector, QTabWidget *output
     m_grid->horizontalHeader()->setStretchLastSection(true);
     m_grid->setColumnWidth(0, 108);
     m_grid->setShowGrid(false);
-    m_grid->setStyleSheet("QTableWidget::item:selected{background:#514333;}"
-                          "QLineEdit{background:#191a1c; color:#eeeeee;}");
+    m_grid->verticalHeader()->setDefaultSectionSize(28);
+    m_grid->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_grid->horizontalHeader()->setHighlightSections(false);
     connect(m_grid, &QTableWidget::cellChanged, this, [this](int row, int column) {
         if (m_refreshing || column != 1)
             return;
@@ -115,8 +118,7 @@ CallsPanel::CallsPanel(FileTabs *tabs, QTabWidget *inspector, QTabWidget *output
     connect(m_tabs, &FileTabs::rootChanged, this, [this] {
         m_selectedUuid.clear();
         m_start = m_selected = {};
-        m_cut.clear();
-        m_copies.clear();
+        m_tabs->clip = {};
         refresh();
     });
     connect(m_tabs, &FileTabs::indexChanged, this, &CallsPanel::refresh);
@@ -161,11 +163,11 @@ void CallsPanel::refresh()
             item->setToolTip(1, summary.toHtmlEscaped());
             if (e.parent < 0) {
                 item->setFlags(item->flags() & ~Qt::ItemIsDragEnabled);
-                item->setForeground(0, QColor("#e5ad63"));
+                item->setForeground(0, theme::kAccent);
             } else if (!e.target.isEmpty())
-                item->setForeground(0, QColor("#8dbddc"));
+                item->setForeground(0, theme::kBlue);
             if (!e.plugin.isEmpty()) {
-                item->setForeground(0, QColor("#ba9ddb"));
+                item->setForeground(0, theme::kViolet);
                 item->setToolTip(0, ("PF · " + e.plugin + "\n" + path).toHtmlEscaped());
             }
             if (expanded.contains(path + "#" + QString::number(e.ordinal)))
@@ -213,6 +215,7 @@ void CallsPanel::fillProperties()
         auto *field = new QTableWidgetItem(name);
         field->setData(Qt::UserRole, key);
         field->setFlags(field->flags() & ~Qt::ItemIsEditable);
+        field->setForeground(theme::kMuted);
         auto *cell = new QTableWidgetItem(value);
         if (!editable)
             cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
@@ -281,11 +284,32 @@ void CallsPanel::menuFor(QMenu *menu, ElementRef ref)
     const auto kind = svc.document(ref.path)->kind;
     if (kind == ResourceKind::Computer || kind == ResourceKind::Faction || kind == ResourceKind::HackScript || kind == ResourceKind::Actions)
         menu->addAction(tr("打开资源视图"), this, [this, ref] { m_tabs->openTimeline(ref.path); });
+    if (m_tabs->manage && (kind == ResourceKind::Computer || kind == ResourceKind::Faction || kind == ResourceKind::Mission ||
+                           kind == ResourceKind::Person || kind == ResourceKind::Extension))
+        menu->addAction(tr("在管理器中打开"), this, [this, ref] { m_tabs->manage(ref.path); });
     auto links = svc.element(ref)->links;
-    if (!svc.element(ref)->target.isEmpty()) links["引用"] = svc.element(ref)->target;
+    if (!svc.element(ref)->target.isEmpty()) links[tr("引用")] = svc.element(ref)->target;
     for (auto [field, path] : links.asKeyValueRange())
         menu->addAction(field + " → " + path, this, [this, target = path] { m_tabs->locate({target,0}); });
     menu->addAction(tr("查看调用表和属性"), this, [this, ref] { selectElement(ref, true); });
+    if (kind != ResourceKind::HackScript)
+        menu->addAction(svc.element(ref)->note.isEmpty() ? tr("添加注释…") : tr("编辑注释…"), this, [this, ref] {
+            EditService service(m_tabs->index());
+            if (!service.element(ref)) return;
+            const auto source = service.document(ref.path)->source;
+            const int start = commentStart(source, service.element(ref)->begin);
+            // 相邻的多条注释合并显示，确认后写回一条。
+            static const QRegularExpression marks("<!--\\s*|\\s*-->\\s*");
+            auto old = source.mid(start, service.element(ref)->begin - start).replace(QRegularExpression("-->\\s*<!--"), "\n")
+                .remove(marks).remove('\r');
+            bool ok;
+            const auto text = QInputDialog::getMultiLineText(this, tr("注释"), tr("写入 XML，紧贴此条目。清空即删除。"), old, &ok);
+            if (!ok || text.trimmed() == old.trimmed()) return;
+            EditService current(m_tabs->index());
+            if (!current.document(ref.path) || current.document(ref.path)->source != source)
+                return report(tr("源码已变化，请重新编辑注释。"));
+            submit(current.comment(ref, text));
+        });
     if (!svc.tableType(parent).isEmpty())
         menu->addAction(tr("新建条目…"), this, [this, parent] { addRow(parent); });
     const auto &disk = m_tabs->index().disk;
@@ -318,7 +342,7 @@ void CallsPanel::menuFor(QMenu *menu, ElementRef ref)
             bar->showMessage(tr("起点 %1，右键目标节点或调用表条目，选择「确认连接」").arg(ref.path));
     });
     if (m_start.id >= 0) {
-        menu->addAction(tr("确认连接"), this, [this, ref] {
+        const auto confirm = [this, ref](const QString &key) {
             EditService service(m_tabs->index());
             const auto *source = service.document(m_start.path);
             if (!source || source->source != m_startSource) {
@@ -326,11 +350,22 @@ void CallsPanel::menuFor(QMenu *menu, ElementRef ref)
                 report(tr("连接起点已变化，请重新发起连接。"));
                 return;
             }
-            const auto error = m_tabs->applyChange(service.connectTo(m_start, ref.path));
+            const auto error = m_tabs->applyChange(service.connectTo(m_start, ref.path, key));
             if (error.isEmpty())
                 m_start = {};
             report(error);
-        });
+        };
+        const auto *from = svc.document(m_start.path);
+        const auto fields = from && from->source == m_startSource ? svc.connectFields(m_start, ref.path) : QStringList();
+        if (fields.size() > 1) {
+            auto *choices = menu->addMenu(tr("确认连接到属性"));
+            for (const auto &key : fields) {
+                const auto now = svc.element(m_start)->attributes.value(key);
+                choices->addAction(now.isEmpty() ? key : tr("%1，替换 %2").arg(key, now), this, [confirm, key] { confirm(key); });
+            }
+        } else {
+            menu->addAction(tr("确认连接"), this, [confirm, key = fields.value(0)] { confirm(key); });
+        }
         menu->addAction(tr("取消连接"), this, [this] { m_start = {}; });
     }
     auto *e = svc.element(ref);
@@ -338,9 +373,22 @@ void CallsPanel::menuFor(QMenu *menu, ElementRef ref)
         menu->addAction(tr("解除连接"), this, [this, ref] {
             submit(EditService(m_tabs->index()).field(ref, {}, "NONE"));
         });
-    if ((e->role == Role::Branch || e->role == Role::Action) && !e->reference.isEmpty())
-        menu->addAction(tr("移除此调用…"), this, [this, ref] {
-            if (QMessageBox::question(this, tr("移除此调用"),
+    const auto erase = [this, ref](const QString &target) {
+        if (DeleteDialog(m_tabs, target, ref, this).choose() != DeleteDialog::Detach) return;
+        const EditService service(m_tabs->index());
+        for (auto item : service.removals(target))
+            if (item.ref == ref) submit(service.detach({item}));
+    };
+    const bool call = (e->role == Role::Branch || e->role == Role::Action) && !e->reference.isEmpty();
+    const auto target = e->target;
+    if (!call && !target.isEmpty() && e->parent >= 0 && !FileTabs::isFixed(target))
+        menu->addAction(tr("删除目标文件…"), this, [erase, target] { erase(target); });
+    if (e->parent < 0 && !FileTabs::isFixed(ref.path))
+        menu->addAction(tr("删除此文件…"), this, [this, path = ref.path] { DeleteDialog(m_tabs, path, {}, this).choose(); });
+    if (call)
+        menu->addAction(tr("移除此调用…"), this, [this, ref, erase, target] {
+            if (!target.isEmpty() && !FileTabs::isFixed(target)) erase(target);
+            else if (QMessageBox::question(this, tr("移除此调用"),
                     tr("移除此条目及关联注释，保留目标文件和其他引用？")) == QMessageBox::Yes)
                 submit(EditService(m_tabs->index()).transfer({ref}, {}, -1, false));
         });
@@ -371,20 +419,22 @@ void CallsPanel::addRow(ElementRef parent)
     bool ok;
     const auto &disk = m_tabs->index().disk;
     if (!disk) return;
-    auto choices = disk->definitions.choices(type);
     if (type == "HackScript") {
         const auto cmd = QInputDialog::getItem(this, tr("新建脚本指令"), tr("指令与参数"), Content::entries(type,disk->pathfinder), 0, true, &ok).trimmed();
         if (ok && !cmd.isEmpty() && !cmd.contains("$#%#$"))
             submit(EditService(m_tabs->index()).transfer({},parent,-1,true,cmd));
         return;
     }
-    auto tag = QInputDialog::getItem(this, tr("新建条目"), tr("标签和初始属性"), choices, 0,
-                                     type.startsWith("Computer") || type == "CustomFaction" || type == "actions" || type == "extension" || type == "mission", &ok).trimmed();
-    if (!ok || tag.isEmpty() || tag.contains('<') || tag.contains('>'))
+    // 对话框打开期间索引可能更新，使用一份固定的副本。
+    const auto index = m_tabs->index();
+    const auto source = index.files.value(parent.path).source;
+    EntryDialog dialog(index, parent, type, this);
+    if (dialog.exec() != QDialog::Accepted)
         return;
-    auto name = tag.section(' ', 0, 0);
-    QString xml = "<" + tag + "></" + name + ">";
-    submit(EditService(m_tabs->index()).transfer({}, parent, -1, true, xml));
+    EditService service(m_tabs->index());
+    if (!service.document(parent.path) || service.document(parent.path)->source != source)
+        return report(tr("源码已变化，请重新新建条目。"));
+    submit(service.transfer({}, parent, dialog.before(), true, dialog.xml()));
 }
 
 QList<ElementRef> CallsPanel::selection() const
@@ -401,42 +451,29 @@ void CallsPanel::copyRows(bool cut)
     auto rows = selection();
     if (rows.isEmpty())
         return;
-    EditService svc(m_tabs->index());
-    auto parent = svc.element(rows.first())->parent;
-    QStringList copies;
-    for (const auto &ref : rows) {
-        if (ref.path != rows.first().path || parent < 0 || svc.element(ref)->parent != parent) {
-            report(tr("请选择同一调用表下的条目。"));
-            return;
-        }
-        copies.append(svc.fragment(ref));
-    }
-    m_copies = copies;
-    m_cut = cut ? rows : QList<ElementRef>();
-    m_clipType = svc.tableType({rows.first().path, parent});
-    m_clipSource = svc.document(rows.first().path)->source;
-    QApplication::clipboard()->setText(copies.join("\n"));
+    report(m_tabs->copyEntries(rows, cut));
 }
 
 void CallsPanel::pasteRows(ElementRef ref)
 {
-    if (m_copies.isEmpty())
+    auto &clip = m_tabs->clip;
+    if (clip.copies.isEmpty())
         return;
     EditService svc(m_tabs->index());
     auto parent = container(ref);
-    if (svc.tableType(parent) != m_clipType || m_clipType.isEmpty()) {
+    if (svc.tableType(parent) != clip.type || clip.type.isEmpty()) {
         report(tr("请选择类型相同的目标调用表。"));
         return;
     }
-    if (!m_cut.isEmpty() && (!svc.document(m_cut.first().path) ||
-        svc.document(m_cut.first().path)->source != m_clipSource)) {
+    if (!clip.cut.isEmpty() && (!svc.document(clip.cut.first().path) ||
+        svc.document(clip.cut.first().path)->source != clip.source)) {
         report(tr("剪切源已改变，请重新选择。"));
         return;
     }
-    const auto error = m_tabs->applyChange(svc.transfer(m_cut, parent, -1, m_cut.isEmpty(),
-                                            m_cut.isEmpty() ? m_copies.join(m_clipType == "HackScript" ? " $#%#$\n" : "\n") : QString()));
+    const auto error = m_tabs->applyChange(svc.transfer(clip.cut, parent, -1, clip.cut.isEmpty(),
+                                            clip.cut.isEmpty() ? clip.copies.join(clip.type == "HackScript" ? " $#%#$\n" : "\n") : QString()));
     if (error.isEmpty())
-        m_cut.clear();
+        clip.cut.clear();
     report(error);
 }
 

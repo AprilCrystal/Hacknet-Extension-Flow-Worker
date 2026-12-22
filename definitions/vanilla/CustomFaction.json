@@ -7,8 +7,9 @@
       "template": "Action ValueRequired=\"1\"",
       "attributes": {
         "ValueRequired": "number",
-        "Flags": "text"
-      }
+        "Flags": "flags"
+      },
+      "description": "阵营点数达到 ValueRequired 时执行其中的动作"
     }
   ]
 }

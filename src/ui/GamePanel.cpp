@@ -1,7 +1,9 @@
 #include "GamePanel.h"
 #include "FileTabs.h"
+#include "Theme.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QHeaderView>
 #include <QShortcut>
 #include <QXmlStreamReader>
@@ -15,7 +17,6 @@ GamePanel::GamePanel(FileTabs *tabs) : m_tabs(tabs)
     setIndentation(14);
     setUniformRowHeights(true);
     setExpandsOnDoubleClick(false);
-    setStyleSheet("QTreeWidget::item { height: 23px; } QTreeWidget::item:selected { background:#514333; }");
     m_delay.setSingleShot(true);
     connect(&m_delay, &QTimer::timeout, this, &GamePanel::scan);
     connect(m_tabs, &FileTabs::rootChanged, this, [this](const QString &root) {
@@ -23,12 +24,14 @@ GamePanel::GamePanel(FileTabs *tabs) : m_tabs(tabs)
         ++m_revision;
         m_index = {};
         m_valid = {};
+        m_cache = {};
+        m_pause = 350;
         emit flowReady({});
         render();
         scan();
     });
     connect(m_tabs, &FileTabs::layoutChanged, this, [this] {
-        auto flow = FlowLayout::build(m_valid, m_tabs->workspace());
+        auto flow = FlowLayout::build(m_valid, m_tabs->workspace(), &m_cache);
         flow.stale = m_job.isFinished() && m_job.future().resultCount() ? m_job.result().flow.stale : QSet<QString>{};
         emit flowReady(flow);
         if (m_busy)
@@ -46,16 +49,21 @@ GamePanel::GamePanel(FileTabs *tabs) : m_tabs(tabs)
                 scan();
             return;
         }
+        QElapsedTimer apply;
+        apply.start();
         const auto result = m_job.result();
+        m_cache = result.cache;
         m_index = result.index;
         m_tabs->identities = result.identities;
         auto error = m_tabs->identities.publish(m_tabs->dirtyPaths());
-        if (!error.isEmpty()) m_index.reports.append({{},1,error,false});
+        if (!error.isEmpty()) m_index.reports.append({{},1,"identity.invalid",error});
         m_valid = result.valid;
         emit flowReady(result.flow);
         m_tabs->setGameIndex(m_index);
         if (!result.identities.renamed.isEmpty()) m_tabs->remapWorkspace(result.identities.renamed);
         render();
+        // 分析很快时缩短等待，大项目仍避免在连续输入中反复分析。
+        m_pause = qBound(120, int(result.spent + apply.elapsed()) * 2, 350);
     });
     const auto reload = [this] {
         m_index.disk.reset();
@@ -63,6 +71,10 @@ GamePanel::GamePanel(FileTabs *tabs) : m_tabs(tabs)
     };
     new QShortcut(QKeySequence("F5"), this, reload);
     connect(m_tabs, &FileTabs::diskChanged, this, reload);
+    connect(m_tabs, &FileTabs::refreshRequested, this, [this] {
+        ++m_revision;
+        if (!m_root.isEmpty()) m_delay.start(20);
+    });
     connect(this, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
         const auto path = item->data(0, Qt::UserRole).toString();
         const int line = item->data(0, Qt::UserRole + 1).toInt();
@@ -78,7 +90,7 @@ void GamePanel::request()
 {
     ++m_revision;
     if (!m_root.isEmpty())
-        m_delay.start(350);
+        m_delay.start(m_pause);
 }
 
 void GamePanel::scan()
@@ -88,9 +100,11 @@ void GamePanel::scan()
     m_busy = true;
     m_started = m_revision;
     m_job.setFuture(QtConcurrent::run([root = m_root, buffers = m_tabs->buffers(), layout = m_tabs->workspace(), pf = m_tabs->pathfinder(),
-                                       refresh = !m_index.disk, previous = m_valid, identities = m_tabs->identities] {
+                                       refresh = !m_index.disk, previous = m_valid, last = m_index, cache = m_cache, identities = m_tabs->identities] {
+        QElapsedTimer spent;
+        spent.start();
         Result result;
-        result.index = VanillaAdapter::scan(root, buffers, previous.disk, pf, refresh);
+        result.index = VanillaAdapter::scan(root, buffers, previous.disk, pf, refresh, {}, &last);
         result.identities = identities;
         result.identities.reconcile(result.index);
         result.valid = result.index;
@@ -114,8 +128,10 @@ void GamePanel::scan()
             if (previous.files.contains(path))
                 doc = previous.files.value(path);
         }
-        result.flow = FlowLayout::build(result.valid, layout);
+        result.cache = cache;
+        result.flow = FlowLayout::build(result.valid, layout, &result.cache);
         result.flow.stale = stale;
+        result.spent = spent.elapsed();
         return result;
     }));
 }
@@ -152,7 +168,7 @@ void GamePanel::render()
                     }
             }
             for (const auto &warning : mods.warnings)
-                add(group, warning)->setForeground(0, QColor("#edb476"));
+                add(group, warning)->setForeground(0, theme::kAccent);
             group->setExpanded(true);
         }
         for (auto kind : {ResourceKind::Extension, ResourceKind::Mission, ResourceKind::Actions, ResourceKind::Computer, ResourceKind::Faction, ResourceKind::HackScript, ResourceKind::Theme, ResourceKind::Person}) {
@@ -195,14 +211,14 @@ void GamePanel::render()
         auto *item = add(parent, title, active, e.line);
         item->setExpanded(e.parent < 1 || e.role == Role::Condition);
         if (e.role == Role::Condition || e.role == Role::Entry || e.role == Role::Next)
-            item->setForeground(0, QColor("#e5ad63"));
+            item->setForeground(0, theme::kAccent);
         for (const auto &[key, value] : e.attributes.asKeyValueRange())
             add(item, "@" + key + "    " + value, active, e.line);
         for (auto [field,target] : e.links.asKeyValueRange())
-            add(item, field + " → " + target, target)->setForeground(0, QColor("#88b8da"));
+            add(item, field + " → " + target, target)->setForeground(0, theme::kBlue);
         if (!e.target.isEmpty()) {
             auto *link = add(item, "→  " + e.target, e.target);
-            link->setForeground(0, QColor("#88b8da"));
+            link->setForeground(0, theme::kBlue);
             item->setExpanded(true);
         }
         nodes.append(item);

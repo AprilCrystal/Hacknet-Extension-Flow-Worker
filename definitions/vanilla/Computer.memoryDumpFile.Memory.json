@@ -1,0 +1,22 @@
+{
+  "table": "Computer.memoryDumpFile.Memory",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Commands",
+      "description": "运行过的命令"
+    },
+    {
+      "tag": "Data",
+      "description": "内存数据"
+    },
+    {
+      "tag": "FileFragments",
+      "description": "文件残片"
+    },
+    {
+      "tag": "Images",
+      "description": "图片"
+    }
+  ]
+}

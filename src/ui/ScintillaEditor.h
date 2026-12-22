@@ -48,6 +48,7 @@ private:
     void parse();
     void applyResult();
     void updateMargin();
+    void restyle();
     QTimer m_delay;
     QFutureWatcher<XmlDocument> m_worker;
     XmlDocument m_document;

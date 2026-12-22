@@ -3,16 +3,29 @@
   "version": "5.069",
   "entries": [
     {
-      "tag": "sender"
+      "tag": "sender",
+      "order": 10,
+      "unique": true,
+      "description": "发件人"
     },
     {
-      "tag": "subject"
+      "tag": "subject",
+      "order": 20,
+      "unique": true,
+      "description": "标题"
     },
     {
-      "tag": "body"
+      "tag": "body",
+      "order": 30,
+      "unique": true,
+      "description": "正文",
+      "value": "body"
     },
     {
-      "tag": "attachments"
+      "tag": "attachments",
+      "order": 40,
+      "unique": true,
+      "description": "附件"
     }
   ]
 }

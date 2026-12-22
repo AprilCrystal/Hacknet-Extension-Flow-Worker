@@ -25,10 +25,14 @@
         "difficulty": "number",
         "client": "text",
         "target": "text"
-      }
+      },
+      "order": 60,
+      "unique": true
     },
     {
-      "tag": "generationKeys"
+      "tag": "generationKeys",
+      "order": 15,
+      "unique": true
     }
   ]
 }

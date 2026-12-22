@@ -13,7 +13,8 @@
       "tag": "HasFlags",
       "template": "HasFlags requiredFlags=\"\"",
       "attributes": {
-        "requiredFlags": "text"
+        "requiredFlags": "flags",
+        "needsMissionComplete": "bool"
       },
       "description": "满足 requiredFlags 指定的标记后触发"
     },
@@ -23,21 +24,24 @@
       "attributes": {
         "target": "computer",
         "needsMissionComplete": "bool",
-        "requiredFlags": "text"
-      }
+        "requiredFlags": "flags"
+      },
+      "description": "连接到目标时触发"
     },
     {
       "tag": "OnAdminGained",
       "template": "OnAdminGained target=\"\"",
       "attributes": {
         "target": "computer"
-      }
+      },
+      "description": "取得目标的管理员权限时触发"
     },
     {
       "tag": "OnDisconnect",
       "attributes": {
         "target": "computer"
-      }
+      },
+      "description": "断开目标时触发，省略目标表示断开任意节点"
     }
   ]
 }

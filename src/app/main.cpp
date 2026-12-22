@@ -1,3 +1,4 @@
+#include "ui/Language.h"
 #include "ui/MainWindow.h"
 
 #include <QApplication>
@@ -29,6 +30,7 @@ int main(int argc, char **argv)
         QMessageBox::critical(nullptr, QObject::tr("无法保存布局"), QObject::tr("请将便携版解压到可写目录。"));
         return 1;
     }
+    hefw::useLanguage(workspace.value("language").toString());
     hefw::MainWindow window(workspace);
     if (app.arguments().contains("--smoke-test")) {
         window.setAttribute(Qt::WA_DontShowOnScreen);

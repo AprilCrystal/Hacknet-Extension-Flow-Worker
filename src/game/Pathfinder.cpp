@@ -1,4 +1,5 @@
 #include "VanillaAdapter.h"
+#include "game/Text.h"
 #include <QCoreApplication>
 #include <QDirIterator>
 #include <QJsonDocument>
@@ -100,14 +101,14 @@ PfCatalog PfCatalog::scan(const QString &root, const PfCatalog *previous)
         while (it.hasNext()) {
             const auto path = it.next();
             if (it.fileInfo().size() > 128 * 1024 * 1024)
-                result.warnings << base.relativeFilePath(path) + " · 超过 128 MiB，跳过";
+                result.warnings << base.relativeFilePath(path) + tr(" · 超过 128 MiB，跳过");
             else
                 files << path;
         }
     }
     files.sort();
     if (!files.isEmpty() && (!QFileInfo::exists(helper) || !QFileInfo::exists(bin + "/Mono.Cecil.dll"))) {
-        result.warnings << "缺少 PfReader.exe 或 Mono.Cecil.dll";
+        result.warnings << tr("缺少 PfReader.exe 或 Mono.Cecil.dll");
         return result;
     }
     for (const auto &file : files) {
@@ -133,7 +134,7 @@ PfCatalog PfCatalog::scan(const QString &root, const PfCatalog *previous)
             if (!reader.waitForStarted(2000) || !reader.waitForFinished(6000)) {
                 reader.kill();
                 reader.waitForFinished(1000);
-                result.warnings << dll + " · 读取器无法启动或超时";
+                result.warnings << dll + tr(" · 读取器无法启动或超时");
                 continue;
             }
             if (reader.exitStatus() == QProcess::NormalExit && !reader.exitCode())
@@ -141,7 +142,7 @@ PfCatalog PfCatalog::scan(const QString &root, const PfCatalog *previous)
         }
         const auto data = QJsonDocument::fromJson(bytes).object();
         if (data.isEmpty()) {
-            result.warnings << dll + " · 非托管 DLL 或无法读取元数据";
+            result.warnings << dll + tr(" · 非托管 DLL 或无法读取元数据");
             continue;
         }
         result.metadata.insert(dll,{digest,bytes});
@@ -150,7 +151,7 @@ PfCatalog PfCatalog::scan(const QString &root, const PfCatalog *previous)
             continue;
         result.plugins[dll] = plugins.join(" / ");
         if (int count = data["unresolved"].toInt())
-            result.warnings << dll + QString(" · %1 个动态注册未解析").arg(count);
+            result.warnings << dll + tr(" · %1 个动态注册未解析").arg(count);
         for (auto v : data["entries"].toArray()) {
             const auto obj = v.toObject();
             ModEntry e{obj["kind"].toString(), obj["name"].toString(), obj["cls"].toString(), dll,
@@ -165,7 +166,7 @@ PfCatalog PfCatalog::scan(const QString &root, const PfCatalog *previous)
             if (!e.table.isEmpty()) {
                 auto k = key(e.table, e.name);
                 if (result.lookup.contains(k)) {
-                    result.warnings << e.name + " · 多重注册，请核对 " + dll;
+                    result.warnings << e.name + tr(" · 多重注册，请核对 ") + dll;
                     result.lookup[k] = -1;
                 } else {
                     result.lookup[k] = result.entries.size();
@@ -194,17 +195,17 @@ void resolvePorts(GameResource &doc, const Definitions &defs)
     for (const auto &e : std::as_const(doc.elements)) children[e.parent].append(e.ordinal);
     for (auto &group : doc.elements) {
         if (group.parent != 0 || group.tag != "PFPorts") continue;
-        auto issue = [&](int line,QString message) { doc.issues.append({line,"PFPorts · " + message}); };
+        auto issue = [&](int line,QString message) { doc.issues.append({line,"ports.invalid","PFPorts · " + message}); };
         if (group.attributes.value("replace").compare("true",Qt::CaseInsensitive)==0)
             state.clear();
         auto apply = [&](int line,QString protocol,QString number,QString display) {
             if (!number.isNull()) {
                 bool ok = false;
                 number.toInt(&ok);
-                if (!ok) { issue(line,protocol + " 端口号必须是整数"); return; }
+                if (!ok) { issue(line,protocol + tr(" 端口号必须是整数")); return; }
             }
             if (!protocols.contains(protocol) && (number.isNull() || display.isNull()))
-                issue(line,"未识别协议 " + protocol + "，请检查插件或同时提供 Number 和 Display");
+                issue(line,tr("未识别协议 ") + protocol + tr("，请检查插件或同时提供 Number 和 Display"));
             state[protocol] = protocol + (number.isNull() ? "" : ":" + number)
                 + (display.isEmpty() ? "" : " · " + display);
         };
@@ -214,13 +215,13 @@ void resolvePorts(GameResource &doc, const Definitions &defs)
             for (const auto &token : group.text.split(separators,Qt::SkipEmptyParts)) {
                 const auto parts = token.split(':',Qt::SkipEmptyParts);
                 if (parts.isEmpty() || parts.size()>3) {
-                    issue(group.line,"无法解析 " + token);
+                    issue(group.line,tr("无法解析 ") + token);
                     continue;
                 }
                 apply(group.line,parts.first(),parts.value(1),parts.value(2).replace('_',' '));
             }
         } else {
-            if (!group.text.trimmed().isEmpty()) issue(group.line,"存在子元素，文本列表会被忽略");
+            if (!group.text.trimmed().isEmpty()) issue(group.line,tr("存在子元素，文本列表会被忽略"));
             for (int id : ids) {
                 const auto &p = doc.elements.at(id);
                 if (p.attributes.value("Remove").compare("true",Qt::CaseInsensitive)==0) {
@@ -260,32 +261,22 @@ bool validField(const QString &kind, const QString &value)
 }
 }
 
-void PathfinderAdapter::resolve(GameIndex &index)
+void PathfinderAdapter::resolve(const GameIndex &index, GameResource &doc)
 {
     const auto &defs = index.disk->definitions;
-    for (auto [path,doc] : index.files.asKeyValueRange()) {
-        if (doc.malformed) continue;
+    {
+        if (doc.malformed) return;
         if (doc.kind == ResourceKind::Computer) resolvePorts(doc,defs);
         for (auto &e : doc.elements) {
-            if (doc.kind == ResourceKind::Extension && e.parent == 0 && e.tag == "StartingVisibleNodes") {
-                for (const auto &id : visibleNodes(e.text)) {
-                    const auto target = index.computers.value(id.toCaseFolded());
-                    if (target.isEmpty()) doc.issues.append({e.line,"PF · 无法定位初始节点 " + id});
-                    else {
-                        e.links[id] = target;
-                        index.callers.insert(target,path);
-                    }
-                }
-            }
             if (e.plugin.isEmpty() && !(doc.kind == ResourceKind::Extension && e.tag == "Language")) continue;
             const auto d = defs.get(Definitions::scope(doc,e),e.tag,e.attributes.value("type"));
             auto check = [&](QString name,QString kind,QString value) {
-                if (!validField(kind,value)) doc.issues.append({e.line,
-                    QString("PF · %1 的 %2 不符合 %3，请核对插件或定义").arg(e.tag,name,kind)});
+                if (!validField(kind,value)) doc.issues.append({e.line,"field.value-invalid",
+                    tr("PF · %1 的 %2 不符合 %3，请核对插件或定义").arg(e.tag,name,kind)});
             };
             for (auto [name,value] : std::as_const(e.attributes).asKeyValueRange())
                 check(name,d.attributes.value(name),value);
-            if (!e.text.isEmpty()) check("正文",d.value,e.text);
+            if (!e.text.isEmpty()) check(tr("正文"),d.value,e.text);
         }
     }
 }

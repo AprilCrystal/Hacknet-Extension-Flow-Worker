@@ -19,10 +19,12 @@ QString location(const QString &root) { return QDir(root).filePath(".hefw/layout
 void FileTabs::readWorkspace()
 {
     m_joinFrom.clear();
+    m_linkFrom = {};
     m_focus.clear();
     for (auto *history : {&m_undo, &m_redo})
-        history->removeIf([](const Group &g) { return g.isEmpty(); });
+        history->removeIf([](const Group &g) { return g.isEmpty() || !g.from.isEmpty(); });
     m_workspace = {{"version", 1}};
+    m_layoutPending = m_relocated = false;
     m_savedLayout.clear();
     QFile in(location(m_root));
     if (!m_root.isEmpty() && in.exists()) {
@@ -32,32 +34,45 @@ void FileTabs::readWorkspace()
     }
 }
 
+// 流程更新后锚点可能换了位置。源码尚未保存时只改内存，避免布局先于源码落盘。
+void FileTabs::followAnchors()
+{
+    if (!m_flow || m_relocated || m_root.isEmpty() || m_workspace.value("version").toInt() != 1)
+        return;
+    bool moved = false;
+    const auto next = m_flow->anchor(m_workspace, &moved);
+    if (!moved || next == m_workspace) {
+        if (m_layoutPending && dirtyPaths().isEmpty()) flushLayout();
+        return;
+    }
+    m_workspace = next;
+    m_layoutPending = true;
+    if (dirtyPaths().isEmpty()) flushLayout();
+    emit layoutChanged();
+}
+
+void FileTabs::flushLayout()
+{
+    if (!m_layoutPending || !writeWorkspace(m_workspace, false))
+        return;
+    m_layoutPending = false;
+}
+
 bool FileTabs::saveWorkspace(QJsonObject next, bool record)
 {
     if (next == m_workspace)
         return true;
-    QFile current(location(m_root));
-    if (m_root.isEmpty() || m_workspace.value("version").toInt() != 1 ||
-        (current.exists() ? !current.open(QIODevice::ReadOnly) || current.readAll() != m_savedLayout
-                          : !m_savedLayout.isEmpty())) {
-        QMessageBox::warning(this, tr("布局未保存"), tr("布局文件异常、版本不兼容或已在外部修改。请重新打开项目检查。"));
+    if (m_flow && !m_relocated)
+        next = m_flow->anchor(next);
+    if (!writeWorkspace(next, true))
         return false;
-    }
-    current.close();
-    QSaveFile out(location(m_root));
-    const auto data = QJsonDocument(next).toJson();
-    if (!QDir(m_root).mkpath(".hefw") || !out.open(QIODevice::WriteOnly) ||
-        out.write(data) != data.size() || !out.commit()) {
-        QMessageBox::warning(this, tr("布局未保存"), out.errorString());
-        return false;
-    }
+    m_layoutPending = false;
     if (record) {
         Group step;
         step.snapshot = m_workspace;
         m_undo.append(step);
         m_redo.clear();
     }
-    m_savedLayout = data;
     m_workspace = next;
     emit layoutChanged();
     for (auto *page : m_files)
@@ -70,35 +85,69 @@ bool FileTabs::saveWorkspace(QJsonObject next, bool record)
     return true;
 }
 
+bool FileTabs::writeWorkspace(const QJsonObject &next, bool report)
+{
+    QFile current(location(m_root));
+    if (m_root.isEmpty() || m_workspace.value("version").toInt() != 1 ||
+        (current.exists() ? !current.open(QIODevice::ReadOnly) || current.readAll() != m_savedLayout
+                          : !m_savedLayout.isEmpty())) {
+        if (report) QMessageBox::warning(this, tr("布局未保存"), tr("布局文件异常、版本不兼容或已在外部修改。请重新打开项目检查。"));
+        return false;
+    }
+    current.close();
+    QSaveFile out(location(m_root));
+    const auto data = QJsonDocument(next).toJson();
+    if (!QDir(m_root).mkpath(".hefw") || !out.open(QIODevice::WriteOnly) ||
+        out.write(data) != data.size() || !out.commit()) {
+        if (report) QMessageBox::warning(this, tr("布局未保存"), out.errorString());
+        return false;
+    }
+    m_savedLayout = data;
+    return true;
+}
+
+QJsonObject FileTabs::remapped(QJsonObject layout, const QMap<QString,QString> &changes)
+{
+    auto path = [&](QString original) { return changes.value(original,original); };
+    for (const auto &area : {QString("phases"),QString("axes"),QString("joins"),QString("spots")}) {
+        auto entries = layout.value(area).toObject();
+        if (entries.isEmpty()) continue;
+        for (const auto &key : entries.keys()) {
+            auto entry = entries.value(key).toObject();
+            if (area == "phases") {
+                auto members = entry["members"].toArray();
+                for (int i=0;i<members.size();++i) members[i] = path(members.at(i).toString());
+                entry["members"] = members;
+            } else {
+                for (QString field : {"path","owner","section"})
+                    if (entry.contains(field)) entry[field] = path(entry.value(field).toString());
+            }
+            const auto next = area == "joins" || area == "spots" ? path(key) : key;
+            if (next != key && entries.contains(next)) continue;
+            if (next != key) entries.remove(key);
+            entries[next] = entry;
+        }
+        layout[area] = entries;
+    }
+    auto links = layout.value("links").toObject();
+    for (const auto &key : links.keys()) {
+        auto link = links.value(key).toObject();
+        for (const QString end : {"from","to"}) {
+            auto point = link.value(end).toObject();
+            point["section"] = path(point.value("section").toString());
+            link[end] = point;
+        }
+        links[key] = link;
+    }
+    if (!links.isEmpty()) layout["links"] = links;
+    return layout;
+}
+
 void FileTabs::remapWorkspace(const QMap<QString,QString> &changes)
 {
-    auto remap = [&](QJsonObject layout) {
-        auto path = [&](QString original) { return changes.value(original,original); };
-        for (const auto &area : {QString("phases"),QString("axes"),QString("joins")}) {
-            auto entries = layout.value(area).toObject();
-            if (entries.isEmpty()) continue;
-            for (const auto &key : entries.keys()) {
-                auto entry = entries.value(key).toObject();
-                if (area == "phases") {
-                    auto members = entry["members"].toArray();
-                    for (int i=0;i<members.size();++i) members[i] = path(members.at(i).toString());
-                    entry["members"] = members;
-                } else {
-                    for (QString field : {"path","owner","section"})
-                        if (entry.contains(field)) entry[field] = path(entry.value(field).toString());
-                }
-                const auto next = area == "joins" ? path(key) : key;
-                if (next != key && entries.contains(next)) continue;
-                if (next != key) entries.remove(key);
-                entries[next] = entry;
-            }
-            layout[area] = entries;
-        }
-        return layout;
-    };
-    if (saveWorkspace(remap(m_workspace), false)) {
+    if (saveWorkspace(remapped(m_workspace, changes), false)) {
         for (auto *history : {&m_undo,&m_redo})
-            for (auto &step : *history) if (step.isEmpty()) step.snapshot = remap(step.snapshot);
+            for (auto &step : *history) if (step.isEmpty()) step.snapshot = remapped(step.snapshot, changes);
     }
 }
 
@@ -223,6 +272,45 @@ void FileTabs::layoutMenu(QMenu *menu, QString path, int index, QStringList sele
         });
     if (!m_joinFrom.isEmpty())
         menu->addAction(tr("取消汇合操作"), this, [this] { m_joinFrom.clear(); });
+    // 编辑器不推测标志位等间接触发，由作者手动标注。
+    const bool timeline = mission || s.nodes.first().kind == K::Start;
+    if (timeline && (action || n.kind == K::Condition || n.kind == K::Event || n.kind == K::Script || (!index && mission))) {
+        const QJsonObject here{{"section", path}, {"node", index ? n.key : QString()}};
+        const auto place = s.nodes.first().title + (index ? "  ›  " + n.title : QString());
+        if (index)
+            menu->addAction(tr("设为跨任务触发起点"), this, [this, here, place] {
+                m_linkFrom = {{"point", here}, {"title", place}};
+                if (auto *bar = window()->findChild<QStatusBar *>())
+                    bar->showMessage(tr("右键另一任务中被触发的节点，选择「确认跨任务触发」"), 10000);
+            });
+        const auto start = m_linkFrom.value("point").toObject();
+        if (!start.isEmpty()) {
+            if (start.value("section").toString() != path)
+                menu->addAction(tr("确认跨任务触发（来自 %1）").arg(m_linkFrom.value("title").toString()), this, [=] {
+                    m_linkFrom = {};
+                    update("links", id(), QJsonObject{{"from", start}, {"to", here}});
+                });
+            menu->addAction(tr("取消跨任务触发"), this, [this] { m_linkFrom = {}; });
+        }
+        for (const auto &link : flow->links) {
+            const auto &a = flow->sections.at(link.fromSection), &b = flow->sections.at(link.toSection);
+            const bool from = a.path == path && link.fromNode == index, to = b.path == path && link.toNode == index;
+            if (!from && !to)
+                continue;
+            const auto &other = from ? b : a;
+            menu->addAction(tr("移除跨任务触发 %1 %2  ›  %3").arg(from ? "→" : "←", other.nodes.first().title,
+                                other.nodes.at(from ? link.toNode : link.fromNode).title),
+                            this, [=] { update("links", link.id, {}); });
+        }
+        if (!index && !flow->lostLinks.isEmpty())
+            menu->addAction(tr("清除 %1 条失效的跨任务触发").arg(flow->lostLinks.size()), this, [this, lost = flow->lostLinks] {
+                auto next = m_workspace;
+                auto links = next["links"].toObject();
+                for (const auto &key : lost) links.remove(key);
+                next["links"] = links;
+                saveWorkspace(next);
+            });
+    }
     if (!index && s.floating())
         menu->addAction(tr("移除游离时间轴"), this, [=] { update("axes", path, {}); });
     if (action) {
@@ -252,6 +340,29 @@ void FileTabs::layoutMenu(QMenu *menu, QString path, int index, QStringList sele
                 next["groups"] = g;
                 saveWorkspace(next);
             });
+        }
+        if (mission) {
+            const auto locate = [flow](const QJsonObject &point) {
+                for (const auto &section : flow->sections)
+                    if (section.path == point.value("section").toString())
+                        return section.find(point.value("node").toString()) >= 0;
+                return false;
+            };
+            const auto joins = m_workspace.value("joins").toObject();
+            for (const auto &source : joins.keys())
+                if (action && source != path && !locate(joins.value(source).toObject()))
+                    submenu()->addAction(tr("汇合点 · %1").arg(source), this, [=] {
+                        update("joins", source, QJsonObject{{"section", path}, {"node", n.key}});
+                    });
+            const auto links = m_workspace.value("links").toObject();
+            for (const auto &key : flow->lostLinks)
+                for (const QString end : {"from", "to"}) {
+                    auto link = links.value(key).toObject();
+                    if (locate(link.value(end).toObject())) continue;
+                    link[end] = QJsonObject{{"section", path}, {"node", n.key}};
+                    submenu()->addAction((end == "from" ? tr("跨任务触发起点 · %1") : tr("跨任务触发终点 · %1")).arg(key.right(6)),
+                                         this, [=] { update("links", key, link); });
+                }
         }
         auto axes = m_workspace.value("axes").toObject();
         for (auto key : axes.keys()) {
@@ -285,6 +396,25 @@ void FileTabs::layoutMenu(QMenu *menu, QString path, int index, QStringList sele
         if (m_workspace.value("groups").toObject().contains(key))
             menu->addAction(tr("恢复默认分组"), this, [=] { update("groups", key, {}); });
     }
+    const auto shifts = m_workspace.value("shifts").toObject(), spots = m_workspace.value("spots").toObject();
+    auto keyOf = [&](const FlowNode &node) { return shifts.contains(node.viewId) ? node.viewId : node.key; };
+    const auto &anchor = n.kind == K::Trigger ? s.nodes.at(index - 1) : n;
+    const auto own = keyOf(anchor);
+    if (index && shifts.contains(own))
+        menu->addAction(tr("恢复节点自动位置"), this, [=] { update("shifts", own, {}); });
+    QStringList moved;
+    for (int i = 1; i < s.nodes.size(); ++i)
+        if (shifts.contains(keyOf(s.nodes.at(i)))) moved << keyOf(s.nodes.at(i));
+    if (!index && (spots.contains(path) || !moved.isEmpty()))
+        menu->addAction(tr("恢复时间轴自动布局"), this, [=, this] {
+            auto next = m_workspace;
+            auto nodes = shifts, places = spots;
+            for (const auto &key : moved) nodes.remove(key);
+            places.remove(path);
+            next["shifts"] = nodes;
+            next["spots"] = places;
+            saveWorkspace(next);
+        });
     menu->addSeparator();
 }
 }

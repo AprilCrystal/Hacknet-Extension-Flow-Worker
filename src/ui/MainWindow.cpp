@@ -1,12 +1,24 @@
 #include "canvas/MapView.h"
+#include <QActionGroup>
 #include "MainWindow.h"
+#include "ScintillaEditor.h"
+#include "SearchPanel.h"
+#include "DeleteDialog.h"
+#include "RenameDialog.h"
+#include "TerminalPanel.h"
+#include "Theme.h"
+#include "preview/GamePage.h"
 #include "preview/PreviewPanel.h"
+#include "preview/SimulationHost.h"
 #include <QSortFilterProxyModel>
 #include <QLineEdit>
 #include <QComboBox>
 #include "FileTabs.h"
 #include "XmlAssist.h"
 #include "CallsPanel.h"
+#include "FlowEditor.h"
+#include "ManagerPage.h"
+#include "ProjectDialog.h"
 #include "GamePanel.h"
 #include <QMimeData>
 #include <QApplication>
@@ -43,172 +55,63 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <QTimer>
 #include <QResizeEvent>
 #include <QShortcut>
 #include <QStyle>
+#include <QAbstractFileIconProvider>
 
 namespace hefw {
 namespace {
 constexpr int kLayoutVersion = 1;
 
-enum class Glyph { Flow, Folder, Float, Close, Layout, Reset, ZoomIn, ZoomOut, Split, Import, New, Save };
+using theme::Icon;
+using theme::icon;
 
-QIcon icon(Glyph type)
+// 文件树图标。QFileSystemModel 在后台线程取图标，故全部预先构造。
+class FileIcons final : public QAbstractFileIconProvider
 {
-    QPixmap pixmap(32, 32);
-    pixmap.fill(Qt::transparent);
-    QPainter p(&pixmap);
-    p.scale(2, 2);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(QColor("#c2c3c6"), 1.25));
-    switch (type) {
-    case Glyph::Split:
-        p.drawRoundedRect(QRectF(1,2,14,12),1,1);
-        p.drawLine(8,2,8,14);
-        break;
-    case Glyph::Import:
-        p.drawPolyline(QPolygon{{2,10},{2,14},{14,14},{14,10}});
-        p.drawLine(8,1,8,10);
-        p.drawPolyline(QPolygon{{4,6},{8,10},{12,6}});
-        break;
-    case Glyph::New:
-        p.drawPolyline(QPolygon{{9,14},{2,14},{2,1},{10,1},{14,5},{14,8}});
-        p.drawPolyline(QPolygon{{10,1},{10,5},{14,5}});
-        p.drawLine(12,9,12,15);
-        p.drawLine(9,12,15,12);
-        break;
-    case Glyph::Save:
-        p.drawPolygon(QPolygon{{2,2},{11,2},{14,5},{14,14},{2,14}});
-        p.drawRect(5,9,6,5);
-        p.drawLine(5,5,9,5);
-        break;
-    case Glyph::Flow:
-        p.setPen(QPen(QColor("#e5ad63"), 1.5));
-        p.drawLine(4, 5, 4, 11);
-        p.drawPolyline(QPolygon{{4, 7}, {12, 7}, {12, 11}});
-        for (auto point : {QPoint(4, 3), QPoint(4, 13), QPoint(12, 13)})
-            p.drawRect(QRectF(point.x() - 1.6, point.y() - 1.6, 3.2, 3.2));
-        break;
-    case Glyph::Folder:
-        p.drawPolygon(QPolygon{{1, 3}, {6, 3}, {8, 5}, {15, 5}, {15, 13}, {1, 13}});
-        break;
-    case Glyph::Float:
-        p.drawRect(3, 6, 8, 7);
-        p.drawPolyline(QPolygon{{6, 4}, {6, 3}, {13, 3}, {13, 10}, {12, 10}});
-        break;
-    case Glyph::Close:
-        p.drawLine(4, 4, 12, 12);
-        p.drawLine(4, 12, 12, 4);
-        break;
-    case Glyph::Layout:
-        p.drawRect(1, 2, 14, 12);
-        p.drawLine(5, 2, 5, 14);
-        p.drawLine(5, 10, 15, 10);
-        break;
-    case Glyph::Reset:
-        p.drawArc(3, 3, 10, 10, 140 * 16, -285 * 16);
-        p.drawPolyline(QPolygon{{3, 2}, {3, 6}, {7, 6}});
-        break;
-    case Glyph::ZoomIn:
-        p.drawLine(8, 3, 8, 13);
-        [[fallthrough]];
-    case Glyph::ZoomOut:
-        p.drawLine(3, 8, 13, 8);
-        break;
+public:
+    QIcon icon(const QFileInfo &info) const override
+    {
+        if (info.isDir()) return m_folder;
+        const auto it = m_files.constFind(info.suffix().toLower());
+        return it == m_files.cend() ? m_other : *it;
     }
-    p.end();
-    pixmap.setDevicePixelRatio(2);
-    return QIcon(pixmap);
-}
-
-QLabel *hint(const QString &text)
-{
-    auto *label = new QLabel(text);
-    label->setAlignment(Qt::AlignCenter);
-    label->setProperty("hint", true);
-    return label;
-}
-
+    QIcon icon(IconType type) const override { return type == Folder ? m_folder : m_other; }
+private:
+    static QHash<QString, QIcon> build()
+    {
+        QHash<QString, QIcon> icons;
+        for (const QString s : {"xml", "hefw", "dll", "exe", "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico",
+                                "ogg", "mp3", "wav", "flac", "mp4", "webm", "mkv", "avi", "xnb", "zip", "bin", "dat", "pdf"})
+            icons.insert(s, theme::fileIcon("a." + s));
+        return icons;
+    }
+    const QIcon m_folder = theme::icon(Icon::Folder, theme::kAccent), m_other = theme::icon(Icon::Text);
+    const QHash<QString, QIcon> m_files = build();
+};
 
 }
 
 MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     : QMainWindow(parent), m_workspace(workspace)
 {
+    theme::install();
+    theme::Colors saved;
+    for (auto [key, value] : m_workspace.value("appearance/colors").toMap().asKeyValueRange())
+        saved.insert(key, QColor(value.toString()));
+    theme::apply(saved);
     setWindowTitle(tr("Hacknet Extension Flow Worker · M10"));
-    setWindowIcon(icon(Glyph::Flow));
+    setWindowIcon(icon(Icon::Flow, theme::kAccent));
     resize(1280, 800);
     setMinimumSize(640,440);
     setDockNestingEnabled(true);
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
-    setStyleSheet(R"(
-        QWidget { color: #d5d8dc; font: 13px "Segoe UI", "Microsoft YaHei UI", sans-serif; }
-        QToolTip { background: #303339; color:#ebedf0; border:1px solid #52565d; padding:5px; }
-        QScrollBar:vertical { background:#202225; width:11px; margin:0; }
-        QScrollBar:horizontal { background:#202225; height:11px; margin:0; }
-        QScrollBar::handle { background:#484c53; min-width:22px; min-height:22px; border:2px solid #202225; border-radius:4px; }
-        QScrollBar::handle:hover { background:#717781; }
-        QScrollBar::add-line,QScrollBar::sub-line { width:0; height:0; }
-        QScrollBar::add-page,QScrollBar::sub-page { background:transparent; }
-        QSplitter::handle { background:#131416; }
-        QSplitter::handle:hover { background:#b78952; }
-        QAbstractItemView { selection-background-color:#504332; selection-color:#fff; }
-        QTreeView::item:hover:!selected, QTableView::item:hover:!selected { background:#303338; }
-        QTableView::item { padding:0 6px; }
-        QToolButton:focus, QComboBox:focus, QLineEdit:focus, QPushButton:focus { border:1px solid #e5ad63; }
-        QWidget#startPage { background:transparent; }
-        #startPage QLabel#startTitle { color:#f0f1f3; font-size:24px; font-weight:600; }
-        #startPage QLabel#startSub { color:#a6abb3; font-size:13px; }
-        #startPage QPushButton { background:transparent; border:1px solid transparent; border-radius:3px;
-            padding:7px 10px; text-align:left; color:#e1e4e9; font-size:14px; }
-        #startPage QPushButton:hover { background:#292c30; }
-        #startPage QPushButton:focus { background:#292c30; border-color:#ce9b58; }
-        #startPage QLabel#keyHint { color:#979ea9; background:transparent; font:12px "Consolas"; }
-        #startPage QPushButton#startOpen { color:#efb968; }
-        QToolBar::separator { width:1px; background:#43464b; margin:7px 5px; }
-        QDialog { background: #232427; }
-        QDialog QPushButton { background: #414247; padding: 6px 18px; }
-        QDialog QPushButton:hover { background: #514333; }
-        QMainWindow, QMainWindow::separator { background: #101113; }
-        QMainWindow::separator { width: 3px; height: 3px; }
-        QMainWindow::separator:hover { background: #bf945c; }
-        QDockWidget, QAbstractItemView, QTabWidget::pane, QLabel[hint="true"] {
-            background: #232427; border: none;
-        }
-        QToolBar, QStatusBar, QWidget#caption, QTabBar {
-            background: #292a2d; border: none;
-        }
-        QToolBar { spacing: 4px; padding: 3px 8px; border-bottom: 1px solid #111214; }
-        QLabel#brand { font: bold 16px "Consolas"; padding: 0 12px 0 5px; }
-        QLabel[hint="true"] { color: #929498; }
-        QToolButton { padding: 3px; border: 1px solid transparent; border-radius:3px; }
-        QToolBar QToolButton { padding: 4px 6px; }
-        QToolBar QToolButton:checked { background:#40372d; }
-        QToolButton:focus { border-color:#e5ad63; }
-        QToolButton:hover, QMenu::item:selected { background: #414247; }
-        QToolButton::menu-indicator { image: none; }
-        QMenu { background: #2b2c30; border: 1px solid #494a4e; padding: 4px; }
-        QMenu::item { padding: 5px 28px; }
-        QTabBar::tab { padding: 6px 12px; color: #a7a8ac; border-bottom: 2px solid transparent; }
-        QTabBar::tab:selected { color: #eeeeee; border-bottom-color: #d4a260; }
-        QTabBar::tab:hover { background: #343539; }
-        QTabWidget::tab-bar { left: 0; }
-        QHeaderView::section { background: #252629; color: #999ba0; padding: 4px 9px;
-            border: none; border-right: 1px solid #393a3e; }
-        QTextBrowser { background:#1d1f22; border:none; padding:5px; }
-        QComboBox, QLineEdit { background:#292b2e; border:1px solid #3b3d40; padding:4px 6px; color:#e1e3e6; }
-        QComboBox QAbstractItemView { background:#282a2d; selection-background-color:#524432; }
-        QToolButton:disabled { color:#787a7f; }
-        QTreeWidget#simulationState::item { height:22px; }
-        QGraphicsView { border: none; }
-        QStatusBar { border-top: 1px solid #111214; padding: 0 8px; }
-        QStatusBar::item { border: none; }
-        QStatusBar QLabel { color:#b7bdc5; font-size:12px; padding:3px 6px; }
-        QStatusBar QLabel#location { color:#adb3bc; }
-        QStatusBar QLabel#environment { color:#e4b679; }
-    )");
+    setStyleSheet(theme::styleSheet());
+    connect(theme::notifier(), &theme::Notifier::changed, this, [this] { setStyleSheet(theme::styleSheet()); });
 
     auto *bar = addToolBar(tr("主工具栏"));
     bar->setIconSize(QSize(16, 16));
@@ -216,14 +119,18 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     bar->setMovable(false);
     bar->toggleViewAction()->setEnabled(false);
     auto *mark = new QLabel;
-    mark->setPixmap(windowIcon().pixmap(20));
+    mark->setPixmap(windowIcon().pixmap(QSize(20,20), devicePixelRatioF()));
+    connect(theme::notifier(), &theme::Notifier::changed, mark, [this, mark] {
+        setWindowIcon(icon(Icon::Flow, theme::kAccent));
+        mark->setPixmap(windowIcon().pixmap(QSize(20,20), devicePixelRatioF()));
+    });
     bar->addWidget(mark);
     auto *brand = new QLabel("HEFW");
     brand->setObjectName("brand");
     bar->addWidget(brand);
     auto *files = new QToolButton;
     files->setText(tr("文件"));
-    files->setIcon(icon(Glyph::Folder));
+    files->setIcon(icon(Icon::Folder));
     files->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     files->setPopupMode(QToolButton::InstantPopup);
     auto *fileMenu = new QMenu(files);
@@ -291,7 +198,7 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     m_closeProject->setEnabled(false);
 
     auto *map = new MapView;
-    m_tabs = new FileTabs(map, icon(Glyph::Flow));
+    m_tabs = new FileTabs(map, icon(Icon::Flow));
     setCentralWidget(m_tabs);
     // Keep the start actions in the map viewport so file tabs and docks stay usable.
     map->setProperty("startPage",true);
@@ -303,32 +210,41 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     auto *center = new QHBoxLayout(m_start);
     center->setContentsMargins(16,8,16,8);
     auto *body = new QWidget;
-    body->setMaximumWidth(410);
+    body->setMaximumWidth(460);
     body->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     center->addWidget(body);
     auto *start = new QVBoxLayout(body);
     start->setContentsMargins(8,0,8,0);
-    start->setSpacing(4);
+    start->setSpacing(2);
     start->addStretch(4);
     auto *name = new QLabel("Hacknet Extension Flow Worker");
     name->setObjectName("startTitle");
-    name->setContentsMargins(10,0,0,0);
+    name->setContentsMargins(12,0,0,0);
     name->setWordWrap(true);
     name->setAlignment(Qt::AlignLeft);
     start->addWidget(name);
-    auto *sub = new QLabel(tr("扩展流程编辑器    /    M10"));
+    auto *sub = new QLabel(tr("用流程图、调用表和源码编辑 Hacknet 扩展"));
     sub->setObjectName("startSub");
-    sub->setContentsMargins(10,0,0,0);
+    sub->setContentsMargins(12,2,0,0);
+    sub->setWordWrap(true);
     start->addWidget(sub);
-    start->addSpacing(16);
-    auto launch = [start](QAction *command, Glyph glyph, QString id) {
-        auto *button = new QPushButton(icon(glyph), "  " + QString(command->text()).remove("…"));
+    auto section = [start](const QString &text) {
+        auto *label = new QLabel(text);
+        label->setObjectName("startSection");
+        label->setContentsMargins(12,0,0,4);
+        start->addWidget(label);
+        return label;
+    };
+    start->addSpacing(28);
+    section(tr("开始"));
+    auto launch = [start](QAction *command, Icon glyph, QString id) {
+        auto *button = new QPushButton(icon(glyph, id == "startOpen" ? theme::kAccent : theme::kMuted), "  " + QString(command->text()).remove("…"));
         button->setObjectName(id);
         button->setAccessibleName(command->text());
         button->setCursor(Qt::PointingHandCursor);
         button->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
         auto *row = new QHBoxLayout(button);
-        row->setContentsMargins(0,0,12,0);
+        row->setContentsMargins(0,0,14,0);
         auto *key = new QLabel(command->shortcut().toString(QKeySequence::NativeText));
         key->setObjectName("keyHint");
         key->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -337,9 +253,9 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
         QObject::connect(button,&QPushButton::clicked,command,&QAction::trigger);
         start->addWidget(button);
     };
-    launch(open,Glyph::Folder,"startOpen");
-    launch(create,Glyph::New,"startCreate");
-    launch(importProject,Glyph::Import,"startImport");
+    launch(open,Icon::Folder,"startOpen");
+    launch(create,Icon::New,"startCreate");
+    launch(importProject,Icon::Import,"startImport");
     fileMenu->addAction(tr("外部更改与恢复…"), m_tabs, &FileTabs::reviewChanges);
     addAction(fileMenu->addAction(tr("XML 定义库…"), QKeySequence("Ctrl+Shift+D"), this, [this] { XmlAssist::library(m_tabs); }));
     fileMenu->addSeparator();
@@ -350,32 +266,64 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
             openFile(path);
     });
     addAction(openDocument);
-    launch(openDocument,Glyph::Folder,"startDocument");
-    auto *recent = new QPushButton;
+    launch(openDocument,Icon::Folder,"startDocument");
+    start->addSpacing(20);
+    auto *recentTitle = section(tr("最近的项目"));
+    auto *recent = new QPushButton(icon(Icon::Project), {});
     recent->setObjectName("recentProject");
     recent->setCursor(Qt::PointingHandCursor);
     recent->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    recent->setStyleSheet("QPushButton#recentProject {color:#b1b8c3; font-size:13px; text-align:left;}");
-    auto updateRecent = [this,recent] {
+    auto *recentRow = new QHBoxLayout(recent);
+    recentRow->setContentsMargins(0,0,14,0);
+    auto *recentPath = new QLabel;
+    recentPath->setObjectName("recentPath");
+    recentPath->setTextFormat(Qt::PlainText);
+    recentPath->setAttribute(Qt::WA_TransparentForMouseEvents);
+    recentRow->addStretch();
+    recentRow->addWidget(recentPath);
+    auto updateRecent = [this,recent,recentTitle,recentPath] {
         const auto path = m_workspace.value("lastProject").toString();
-        recent->setVisible(QFileInfo(path).isFile());
+        const bool known = QFileInfo(path).isFile();
+        recent->setVisible(known);
+        recentTitle->setVisible(known);
         recent->setToolTip(QDir::toNativeSeparators(path));
-        recent->setText(tr("最近打开    ") + recent->fontMetrics().elidedText(QFileInfo(path).fileName(),Qt::ElideMiddle,260).replace("&","&&"));
+        recent->setAccessibleName(tr("最近的项目 %1").arg(QFileInfo(path).completeBaseName()));
+        recent->setText("  " + recent->fontMetrics().elidedText(QFileInfo(path).completeBaseName(),Qt::ElideMiddle,170).replace("&","&&"));
+        recentPath->setText(recentPath->fontMetrics().elidedText(QDir::toNativeSeparators(QFileInfo(path).absolutePath()),Qt::ElideMiddle,190));
     };
     connect(recent,&QPushButton::clicked,this,[this] { openProject(m_workspace.value("lastProject").toString()); });
     connect(m_tabs,&FileTabs::rootChanged,this,updateRecent);
     updateRecent();
-    start->addSpacing(8);
     start->addWidget(recent);
     start->addStretch(5);
-    auto *save = fileMenu->addAction(icon(Glyph::Save),tr("保存文件"), QKeySequence::Save, m_tabs, &FileTabs::saveCurrent);
+    auto *save = fileMenu->addAction(icon(Icon::Save),tr("保存文件"), QKeySequence::Save, m_tabs, &FileTabs::saveCurrent);
     addAction(save);
     bar->addAction(save);
     bar->addSeparator();
     addAction(fileMenu->addAction(tr("全部保存"), QKeySequence("Ctrl+Shift+S"), m_tabs, &FileTabs::saveAll));
+    auto *manage = new QToolButton;
+    manage->setObjectName("manageButton");
+    manage->setText(tr("管理"));
+    manage->setIcon(icon(Icon::Layout));
+    manage->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    manage->setPopupMode(QToolButton::InstantPopup);
+    manage->setToolTip(tr("用表单管理节点、任务、阵营、人物和扩展信息"));
+    manage->setEnabled(false);
+    connect(m_tabs, &FileTabs::rootChanged, manage, [manage](const QString &root) { manage->setEnabled(!root.isEmpty()); });
+    bar->addWidget(manage);
+    auto *play = new QToolButton;
+    play->setObjectName("playButton");
+    play->setText(tr("游戏预览"));
+    play->setIcon(icon(Icon::Eye));
+    play->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    play->setToolTip(tr("节点地图、IRC、DHS、邮件和任务的实时预览（Ctrl+F5）"));
+    play->setShortcut(QKeySequence("Ctrl+F5"));
+    play->setEnabled(false);
+    connect(m_tabs, &FileTabs::rootChanged, play, [play](const QString &root) { play->setEnabled(!root.isEmpty()); });
+    bar->addWidget(play);
     auto *split = new QToolButton;
     split->setText(tr("分屏"));
-    split->setIcon(icon(Glyph::Split));
+    split->setIcon(icon(Icon::Split));
     split->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     split->setCheckable(true);
     split->setToolTip(tr("在 XML 左侧显示流程图"));
@@ -385,6 +333,14 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     auto *redo = fileMenu->addAction(tr("重做"), m_tabs, &FileTabs::redo);
     redo->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
     addAction(redo);
+    auto *locateFlow = new QAction(tr("在流程图中定位"), this);
+    locateFlow->setObjectName("locateInFlow");
+    locateFlow->setShortcut(QKeySequence("Ctrl+L"));
+    connect(locateFlow, &QAction::triggered, this, [this] {
+        if (auto *text = m_tabs->currentEditor())
+            m_tabs->revealInFlow(m_tabs->elementAt(text), text->mapToGlobal(QPoint(text->width() / 4, 48)));
+    });
+    addAction(locateFlow);
     addAction(fileMenu->addAction(tr("关闭文件"), QKeySequence("Ctrl+W"), m_tabs, &FileTabs::closeCurrent));
     addAction(fileMenu->addAction(tr("下一个标签"), QKeySequence("Ctrl+Tab"), this, [this] { m_tabs->cycle(1); }));
     addAction(fileMenu->addAction(tr("上一个标签"), QKeySequence("Ctrl+Shift+Tab"), this, [this] { m_tabs->cycle(-1); }));
@@ -413,8 +369,28 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
         if (model && !model->isDir(index))
             openFile(model->filePath(index));
     });
+    auto *rename = new QAction(tr("重命名或移动…"), m_tree);
+    rename->setObjectName("renameResource");
+    rename->setShortcut(Qt::Key_F2);
+    rename->setShortcutContext(Qt::WidgetShortcut);
+    m_tree->addAction(rename);
+    connect(rename, &QAction::triggered, this, [this] {
+        auto *model = qobject_cast<QFileSystemModel *>(m_tree->model());
+        if (model && m_tree->currentIndex().isValid())
+            renameResource(model->filePath(m_tree->currentIndex()));
+    });
+    auto *erase = new QAction(tr("删除…"), m_tree);
+    erase->setObjectName("deleteResource");
+    erase->setShortcut(Qt::Key_Delete);
+    erase->setShortcutContext(Qt::WidgetShortcut);
+    m_tree->addAction(erase);
+    connect(erase, &QAction::triggered, this, [this] {
+        auto *model = qobject_cast<QFileSystemModel *>(m_tree->model());
+        if (model && m_tree->currentIndex().isValid())
+            deleteResource(model->filePath(m_tree->currentIndex()));
+    });
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_tree, &QTreeView::customContextMenuRequested, this, [this, createResource](QPoint pos) {
+    connect(m_tree, &QTreeView::customContextMenuRequested, this, [this, createResource, rename, erase](QPoint pos) {
         auto *model = qobject_cast<QFileSystemModel *>(m_tree->model());
         if (!model) return;
         QMenu menu(this);
@@ -427,7 +403,17 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
                 kind == ResourceKind::HackScript || kind == ResourceKind::Actions) {
                 menu.addAction(tr("打开资源视图"),this,[this,rel]{ m_tabs->openTimeline(rel); });
             }
+            if (kind == ResourceKind::Computer || kind == ResourceKind::Faction || kind == ResourceKind::Mission ||
+                kind == ResourceKind::Person || kind == ResourceKind::Extension)
+                menu.addAction(tr("在管理器中打开"),this,[this,rel]{ m_tabs->manage(rel); });
             menu.addAction(tr("打开文件"),this,[this,path]{ openFile(path); });
+            if (kind == ResourceKind::Theme)
+                menu.addAction(tr("用作编辑器外观"),this,[this,path,rel]{ applyGameTheme(path,rel); });
+        }
+        if (idx.isValid()) {
+            m_tree->setCurrentIndex(idx);
+            menu.addAction(rename);
+            menu.addAction(erase);
         }
         menu.addAction(createResource);
         menu.exec(m_tree->viewport()->mapToGlobal(pos));
@@ -437,8 +423,6 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     m_tree->setIndentation(16);
     m_tree->setTextElideMode(Qt::ElideMiddle);
     m_tree->setIconSize(QSize(16,16));
-    m_tree->setStyleSheet("QTreeView::item { height: 25px; padding-left:2px; }"
-                          "QTreeView::item:selected { background: #514333; color: white; }");
     auto *project = addPanel("project", tr("项目"), m_tree, Qt::LeftDockWidgetArea);
     connect(m_tabs, &FileTabs::revealRequested, this, [this, project](const QString &path) {
         auto *model = qobject_cast<QFileSystemModel *>(m_tree->model());
@@ -455,6 +439,24 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     });
     auto *inspector = new QTabWidget;
     auto *output = new QTabWidget;
+    auto *editor = new FlowEditor(m_tabs);
+    // 管理器只有一页，按需创建。
+    auto manager = [this, editor] {
+        const auto key = tr("管理器");
+        auto *page = qobject_cast<ManagerPage *>(m_tabs->toolPage(key));
+        if (!page) page = new ManagerPage(m_tabs, editor);
+        m_tabs->openTool(page, key, icon(Icon::Layout, theme::kGreen));
+        return page;
+    };
+    m_tabs->manage = [this, manager](const QString &path) {
+        static const QSet<ResourceKind> kinds{ResourceKind::Computer, ResourceKind::Mission, ResourceKind::Faction, ResourceKind::Person, ResourceKind::Extension};
+        return kinds.contains(m_tabs->index().files.value(path).kind) && manager()->open(path);
+    };
+    auto *manageMenu = new QMenu(manage);
+    manage->setMenu(manageMenu);
+    for (const auto &[kind, name, keys] : {std::tuple{ResourceKind::Computer, tr("节点"), "Ctrl+Alt+1"}, {ResourceKind::Mission, tr("任务"), "Ctrl+Alt+2"},
+            {ResourceKind::Faction, tr("阵营"), "Ctrl+Alt+3"}, {ResourceKind::Person, tr("人物"), "Ctrl+Alt+4"}, {ResourceKind::Extension, tr("扩展信息"), "Ctrl+Alt+5"}})
+        addAction(manageMenu->addAction(name, QKeySequence(keys), this, [this, manager, kind = kind] { if (!m_projectFile.isEmpty()) manager()->setKind(kind); }));
     auto *calls = new CallsPanel(m_tabs, inspector, output);
     auto *structure = new GamePanel(m_tabs);
     inspector->addTab(structure, tr("结构"));
@@ -464,8 +466,17 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     delays->setObjectName("delayedActions");
     delays->setHeaderLabel(tr("延迟动作"));
     delays->setRootIsDecorated(false);
-    delays->setStyleSheet("QTreeWidget::item { height: 23px; }");
-    auto *preview = new PreviewPanel(m_tabs,inspector,delays);
+    auto *host = new SimulationHost(m_tabs);
+    auto game = [this, host] {
+        const auto key = tr("游戏预览");
+        auto *page = qobject_cast<GamePage *>(m_tabs->toolPage(key));
+        if (!page) page = new GamePage(m_tabs, host);
+        m_tabs->openTool(page, key, icon(Icon::Eye, theme::kBlue));
+        return page;
+    };
+    m_tabs->preview = [game](const QString &path) { game()->visit(path); };
+    connect(play, &QToolButton::clicked, this, [this, game] { if (!m_projectFile.isEmpty()) game(); });
+    auto *preview = new PreviewPanel(m_tabs,host,inspector,delays);
     inspector->addTab(preview,tr("预览"));
     auto *details = addPanel("inspector", tr("检查器"), inspector, Qt::RightDockWidgetArea);
     auto *state = addPanel("state", tr("全局状态"), preview->statePanel(), Qt::RightDockWidgetArea);
@@ -502,7 +513,7 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     errors->verticalHeader()->hide();
     errors->setShowGrid(false);
     errors->setObjectName("diagnosticTable");
-    errors->verticalHeader()->setDefaultSectionSize(25);
+    errors->verticalHeader()->setDefaultSectionSize(28);
     errors->setWordWrap(false);
     errors->setTextElideMode(Qt::ElideMiddle);
     errors->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -523,13 +534,13 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     errors->setColumnWidth(0, 62);
     errors->setColumnWidth(2, 160);
     errors->setColumnWidth(3, 48);
-    errors->setColumnWidth(4, 48);
+    errors->setColumnWidth(4, 64);
     auto *reports = new QWidget;
     auto *diagnostics = new QVBoxLayout(reports);
     diagnostics->setContentsMargins(0,0,0,0);
     diagnostics->setSpacing(0);
     auto *tools = new QHBoxLayout;
-    tools->setContentsMargins(8,4,8,4);
+    tools->setContentsMargins(8,8,8,8);
     tools->setSpacing(8);
     auto *severity = new QComboBox;
     severity->setAccessibleName(tr("诊断级别"));
@@ -542,7 +553,7 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     query->setPlaceholderText(tr("筛选说明、文件名或行号"));
     auto *summary = new QLabel;
     summary->setObjectName("diagnosticSummary");
-    summary->setStyleSheet("color:#bbc0c8;");
+    summary->setProperty("role", "muted");
     auto updateCount = [model,summary] {
         int count=0;
         for (int i=0; i<model->rowCount(); ++i) count += model->item(i,0)->text()==tr("错误");
@@ -566,14 +577,36 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     diagnostics->addWidget(errors);
     output->addTab(reports, tr("诊断"));
     output->addTab(calls, tr("调用表"));
-    output->addTab(hint(tr("未启动终端")), tr("终端"));
-    output->addTab(new QTreeView, tr("搜索"));
-    output->setTabEnabled(2,false);
-    output->setTabEnabled(3,false);
+    m_terminal = new TerminalPanel(m_workspace);
+    output->addTab(m_terminal, tr("终端"));
+    connect(m_tabs, &FileTabs::rootChanged, m_terminal, &TerminalPanel::setFolder);
+    auto *search = new SearchPanel(m_tabs);
+    output->addTab(search, tr("搜索"));
     auto *bottom = addPanel("output", tr("输出"), output, Qt::BottomDockWidgetArea);
 
+    auto find = [this, output, search, bottom](bool current) {
+        m_collapsed.remove(bottom);
+        bottom->show();
+        bottom->raise();
+        output->setCurrentWidget(search);
+        search->begin(current);
+    };
+    auto command = [this, files](const QString &text, const char *name, const char *keys, auto call) {
+        auto *action = files->menu()->addAction(text, QKeySequence(QLatin1String(keys)), this, call);
+        action->setObjectName(name);
+        addAction(action);
+    };
+    files->menu()->addSeparator();
+    command(tr("在当前文件中查找"), "findInFile", "Ctrl+F", [find] { find(true); });
+    command(tr("在项目中查找"), "findInProject", "Ctrl+Shift+F", [find] { find(false); });
+    command(tr("格式化 XML"), "formatXml", "Shift+Alt+F", [this] {
+        if (const auto error = m_tabs->formatCurrent(); !error.isEmpty()) statusBar()->showMessage(error, 6000);
+    });
+    command(tr("下一处"), "findNext", "F3", [search] { search->step(1); });
+    command(tr("上一处"), "findPrevious", "Shift+F3", [search] { search->step(-1); });
+
     auto *panels = new QToolButton;
-    panels->setIcon(icon(Glyph::Layout));
+    panels->setIcon(icon(Icon::Layout));
     panels->setText(tr("面板"));
     panels->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     panels->setPopupMode(QToolButton::InstantPopup);
@@ -585,9 +618,70 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
         addAction(action);
         menu->addAction(action);
     }
+    auto *terminal = menu->addAction(tr("终端"), QKeySequence("Ctrl+`"), this, [this, output, bottom] {
+        // 已在终端中时收起面板，否则打开并取得焦点。
+        if (m_terminal->isAncestorOf(QApplication::focusWidget())) {
+            bottom->hide();
+            return;
+        }
+        m_collapsed.remove(bottom);
+        bottom->show();
+        bottom->raise();
+        output->setCurrentWidget(m_terminal);
+        m_terminal->begin();
+    });
+    terminal->setObjectName("showTerminal");
+    addAction(terminal);
+    menu->addSeparator();
+    auto *notes = menu->addAction(tr("在画布上显示注释"));
+    notes->setObjectName("showNotes");
+    notes->setCheckable(true);
+    notes->setChecked(m_workspace.value("showNotes",true).toBool());
+    m_tabs->showNotes(notes->isChecked());
+    connect(notes, &QAction::toggled, this, [this](bool on) {
+        m_tabs->showNotes(on);
+        m_workspace.setValue("showNotes",on);
+    });
+    // 两种语言的名称各用本身的写法，误切换后仍能找回。
+    auto *language = menu->addMenu("语言 / Language");
+    language->setObjectName("languageMenu");
+    auto *languages = new QActionGroup(language);
+    for (const auto &[code, name] : {std::pair{"zh", "中文"}, {"en", "English"}}) {
+        auto *action = language->addAction(QString(name), this, [this, code = QString(code)] {
+            if (m_workspace.value("language", "zh").toString() == code) return;
+            m_workspace.setValue("language", code);
+            statusBar()->showMessage(tr("语言将在重新启动后更换"), 8000);
+        });
+        action->setCheckable(true);
+        action->setChecked(m_workspace.value("language", "zh").toString() == code);
+        languages->addAction(action);
+    }
+    auto *look = menu->addMenu(tr("外观"));
+    look->setObjectName("appearanceMenu");
+    connect(look, &QMenu::aboutToShow, this, [this, look] {
+        look->clear();
+        const auto name = m_workspace.value("appearance/name").toString();
+        auto entry = [&](const QString &text, bool on, auto call) {
+            auto *action = look->addAction(text, this, call);
+            action->setCheckable(true);
+            action->setChecked(on);
+        };
+        entry(tr("默认暗色"), name.isEmpty(), [this] { setAppearance({}, {}); });
+        if (!name.isEmpty()) entry(name, true, [] {});
+        look->addSeparator();
+        for (const auto &[path, doc] : m_tabs->index().files.asKeyValueRange())
+            if (doc.kind == ResourceKind::Theme && path != name)
+                look->addAction(QString(path).replace("&", "&&"), this, [this, path] {
+                    applyGameTheme(QDir(QFileInfo(m_projectFile).absolutePath()).filePath(path), path);
+                });
+        look->addAction(tr("从主题文件选择…"), this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, tr("选择 Hacknet 主题"), m_workspace.value("lastDirectory").toString(), tr("主题 (*.xml)"));
+            if (!path.isEmpty()) applyGameTheme(path, QFileInfo(path).fileName());
+        });
+    });
     panels->setMenu(menu);
     bar->addWidget(panels);
-    auto *reset = bar->addAction(icon(Glyph::Reset), tr("恢复默认布局"), this, [this] {
+    auto *reset = bar->addAction(icon(Icon::Reset), tr("恢复默认布局"), this, [this] {
         m_collapsed.clear();
         for (auto *d : findChildren<QDockWidget *>()) d->setProperty("autoCompact",false);
         restoreState(m_defaultLayout, kLayoutVersion);
@@ -599,19 +693,20 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     auto *space = new QWidget;
     space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(space);
-    auto *fit = bar->addAction(tr("适应画布"), this, [this] {
+    auto *fit = bar->addAction(icon(Icon::Fit), tr("适应画布"), this, [this] {
         if (auto *view = m_tabs->visibleMap())
             view->fit();
     });
-    auto *out = bar->addAction(icon(Glyph::ZoomOut), tr("缩小"), this, [this] {
+    auto *out = bar->addAction(icon(Icon::ZoomOut), tr("缩小"), this, [this] {
         if (auto *view = m_tabs->visibleMap())
             view->zoom(view->level() - 10);
     });
     auto *scale = new QLabel("100%");
+    scale->setObjectName("zoomLevel");
     scale->setAlignment(Qt::AlignCenter);
     scale->setFixedWidth(46);
     auto *scaleItem = bar->addWidget(scale);
-    auto *in = bar->addAction(icon(Glyph::ZoomIn), tr("放大"), this, [this] {
+    auto *in = bar->addAction(icon(Icon::ZoomIn), tr("放大"), this, [this] {
         if (auto *view = m_tabs->visibleMap())
             view->zoom(view->level() + 10);
     });
@@ -631,6 +726,7 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     m_location->setTextFormat(Qt::PlainText);
     m_location->setObjectName("location");
     m_location->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    statusBar()->setSizeGripEnabled(false);
     statusBar()->addWidget(m_location,1);
     updateLocation({});
     m_target = new QLabel;
@@ -704,6 +800,71 @@ void MainWindow::adaptPanels()
     collapse("output",welcome || height() < 580);
 }
 
+void MainWindow::setAppearance(const QString &name, const theme::Colors &colors)
+{
+    QVariantMap stored;
+    for (auto [key, color] : colors.asKeyValueRange()) stored.insert(key, color.name());
+    m_workspace.setValue("appearance/name", name);
+    m_workspace.setValue("appearance/colors", stored);
+    theme::apply(colors);
+}
+
+// 保存推导后的颜色，源文件移动或删除后外观仍可恢复。
+bool MainWindow::applyGameTheme(const QString &path, const QString &name)
+{
+    QFile file(path);
+    QString error;
+    int adjusted = 0;
+    theme::Colors colors;
+    // 主题正在编辑时使用当前内容。
+    const auto open = m_tabs->texts().value(QFileInfo(path).canonicalFilePath());
+    if (!open.isEmpty()) colors = theme::fromGame(open, &error, &adjusted);
+    else if (!file.open(QIODevice::ReadOnly)) error = file.errorString();
+    else colors = theme::fromGame(file.read(1024 * 1024), &error, &adjusted);
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, tr("无法使用此主题"), error);
+        return false;
+    }
+    setAppearance(name, colors);
+    statusBar()->showMessage(adjusted ? tr("已应用 %1，调亮了 %2 种颜色以保证可读").arg(name).arg(adjusted) : tr("已应用 %1").arg(name), 6000);
+    return true;
+}
+
+void MainWindow::renameResource(const QString &path)
+{
+    if (m_projectFile.isEmpty()) return;
+    const auto rel = QDir(m_tabs->projectRoot()).relativeFilePath(path);
+    if (FileTabs::isFixed(rel)) {
+        QMessageBox::information(this,tr("重命名或移动"),tr("ExtensionInfo.xml 和 HEFW 项目数据的位置是固定的，不能移动。"));
+        return;
+    }
+    if (!m_tabs->dirtyPaths().isEmpty()) {
+        if (QMessageBox::question(this,tr("重命名或移动"),tr("需要先保存全部修改。现在保存？"),
+                QMessageBox::Save | QMessageBox::Cancel,QMessageBox::Save) != QMessageBox::Save || !m_tabs->saveAll())
+            return;
+    }
+    if (!m_tabs->index().disk) {
+        statusBar()->showMessage(tr("项目仍在索引，请稍后再试"),3000);
+        return;
+    }
+    RenameDialog(m_tabs,rel,this).exec();
+}
+
+void MainWindow::deleteResource(const QString &path)
+{
+    if (m_projectFile.isEmpty()) return;
+    const auto rel = QDir(m_tabs->projectRoot()).relativeFilePath(path);
+    if (FileTabs::isFixed(rel)) {
+        QMessageBox::information(this,tr("删除资源"),tr("ExtensionInfo.xml 和 HEFW 项目数据不能删除。"));
+        return;
+    }
+    if (!m_tabs->index().disk) {
+        statusBar()->showMessage(tr("项目仍在索引，请稍后再试"),3000);
+        return;
+    }
+    DeleteDialog(m_tabs,rel,{},this).choose();
+}
+
 void MainWindow::publishExtension()
 {
     if (m_projectFile.isEmpty()) return;
@@ -736,11 +897,9 @@ void MainWindow::publishExtension()
     QDialog review(this);
     review.setWindowTitle(tr("发布检查"));
     review.resize(740,510);
-    review.setStyleSheet("QPlainTextEdit { background:#191b1e; color:#d9dcdf; border:1px solid #393c40; padding:9px; selection-background-color:#554431; }"
-                         "QPushButton { background:#34363a; border:1px solid #505359; padding:6px 16px; }"
-                         "QPushButton#confirmPublish { background:#e4ad62; color:#18191b; border-color:#e4ad62; }"
-                         "QPushButton:hover { border-color:#e4ad62; }");
     auto *layout = new QVBoxLayout(&review);
+    layout->setContentsMargins(16,16,16,16);
+    layout->setSpacing(12);
     auto *summary = new QLabel(tr("%1   ·   %2 个文件   ·   %3   ·   %4 个错误   ·   %5 个警告\n%6")
         .arg(pf ? tr("PF  /  %1 个插件文件，%2 个注册项").arg(result.plugins).arg(result.registrations) : tr("原版"))
         .arg(result.files.size()).arg(QLocale().formattedDataSize(result.bytes))
@@ -761,12 +920,36 @@ void MainWindow::publishExtension()
     for (const auto &s : std::as_const(result.warnings)) report << tr("警告  ") + s;
     if (report.isEmpty()) report << tr("静态检查未发现问题。请在游戏中验证任务和插件行为。");
     page(tr("检查结果"),report);
-    page(tr("发布清单"),result.files);
+    auto *manifest = new QTreeWidget;
+    manifest->setObjectName("publishManifest");
+    manifest->setHeaderLabels({tr("文件"),tr("说明")});
+    manifest->setUniformRowHeights(true);
+    const std::pair<Publication::Entry::State,QString> states[] = {
+        {Publication::Entry::Generated,tr("运行时生成，勾选后才发布")},
+        {Publication::Entry::Unread,tr("未能检查，按原样复制")},
+        {Publication::Entry::Checked,tr("已检查")},
+        {Publication::Entry::Copied,tr("仅复制")}};
+    for (const auto &[state,title] : states) {
+        auto *group = new QTreeWidgetItem;
+        for (const auto &entry : std::as_const(result.manifest))
+            if (entry.state == state) {
+                auto *item = new QTreeWidgetItem(group,{entry.path,entry.note});
+                if (state == Publication::Entry::Generated) item->setCheckState(0,Qt::Unchecked);
+            }
+        if (!group->childCount()) { delete group; continue; }
+        group->setText(0,tr("%1 (%2)").arg(title).arg(group->childCount()));
+        manifest->addTopLevelItem(group);
+        group->setExpanded(true);
+    }
+    manifest->header()->setStretchLastSection(true);
+    manifest->setColumnWidth(0,420);
+    tabs->addTab(manifest,tr("发布清单 (%1)").arg(result.files.size()));
     page(tr("排除项 (%1)").arg(result.excluded.size()),result.excluded);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto *publish = buttons->addButton(result.errors.isEmpty() ? tr("发布副本") : tr("忽略错误并发布副本"),
                                        QDialogButtonBox::AcceptRole);
     publish->setObjectName("confirmPublish");
+    publish->setProperty("primary", result.errors.isEmpty());
     publish->setAutoDefault(false);
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
@@ -778,7 +961,11 @@ void MainWindow::publishExtension()
         QMessageBox::warning(this,tr("未发布"),tr("项目状态已改变，请重新检查。"));
         return;
     }
-    auto error = result.commit(true);
+    QStringList omit;
+    for (QTreeWidgetItemIterator it(manifest); *it; ++it)
+        if ((*it)->parent() && (*it)->data(0,Qt::CheckStateRole).isValid() && (*it)->checkState(0) == Qt::Unchecked)
+            omit << (*it)->text(0);
+    auto error = result.commit(true,omit);
     if (!error.isEmpty()) QMessageBox::warning(this,tr("未发布"),error);
     else {
         m_workspace.setValue("publishParent",parent);
@@ -794,32 +981,61 @@ void MainWindow::initializeProject(bool create)
     if (dir.isEmpty())
         return;
 
+    if (create) {
+        if (!QDir(dir).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+            QMessageBox::warning(this, tr("新建项目"), Project::create(dir).error);
+            return;
+        }
+        ProjectDialog dialog(dir, this);
+        while (dialog.exec() == QDialog::Accepted) {
+            const auto result = Project::create(dir, dialog.setup());
+            if (result.error.isEmpty()) {
+                setProject(result.file, result.pathfinder);
+                return;
+            }
+            QMessageBox::warning(this, dialog.windowTitle(), result.error);
+        }
+        return;
+    }
+
     QDialog dialog(this);
-    dialog.setWindowTitle(create ? tr("新建项目") : tr("导入扩展"));
+    dialog.setWindowTitle(tr("导入扩展"));
+    dialog.setMinimumWidth(460);
     auto *layout = new QVBoxLayout(&dialog);
-    auto *location = new QLabel(QDir::toNativeSeparators(dir));
-    location->setTextFormat(Qt::PlainText);
-    location->setWordWrap(true);
-    layout->addWidget(location);
-    layout->addWidget(new QLabel(tr("目标环境")));
+    layout->setContentsMargins(20,18,20,16);
+    layout->setSpacing(8);
+    auto label = [layout](const QString &text, const char *role) {
+        auto *item = new QLabel(text);
+        item->setTextFormat(Qt::PlainText);
+        item->setWordWrap(true);
+        item->setProperty("role", role);
+        layout->addWidget(item);
+    };
+    label(QDir(dir).dirName(), "heading");
+    label(QDir::toNativeSeparators(dir), "muted");
+    layout->addSpacing(12);
+    label(tr("目标环境"), "body");
     auto *vanilla = new QRadioButton(tr("Hacknet 原版"));
     vanilla->setChecked(true);
     layout->addWidget(vanilla);
     auto *pf = new QRadioButton(tr("Pathfinder（扫描 Plugins 下的 DLL）"));
-    if (!create && QDir(dir).exists("Plugins"))
-        pf->setChecked(true);
+    // 先加入布局再勾选。没有共同父控件时，单选互斥不会生效。
     layout->addWidget(pf);
-    layout->addWidget(new QLabel(create ? tr("以文件夹名命名项目，创建入口和起始任务。")
-                                        : tr("仅新增 .hefw 项目配置，保留所有原始文件。")));
+    if (QDir(dir).exists("Plugins"))
+        pf->setChecked(true);
+    layout->addSpacing(8);
+    label(tr("仅新增 .hefw 项目配置，保留所有原始文件。"), "muted");
+    layout->addSpacing(12);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(create ? tr("创建") : tr("导入"));
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("导入"));
+    buttons->button(QDialogButtonBox::Ok)->setProperty("primary", true);
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted)
         return;
-    const auto result = create ? Project::create(dir, pf->isChecked()) : Project::importExtension(dir, pf->isChecked());
+    const auto result = Project::importExtension(dir, pf->isChecked());
     if (!result.error.isEmpty())
         QMessageBox::warning(this, dialog.windowTitle(), result.error);
     else
@@ -828,7 +1044,20 @@ void MainWindow::initializeProject(bool create)
 
 void MainWindow::openProject(const QString &file)
 {
-    const auto result = Project::open(file);
+    auto result = Project::open(file);
+    if (result.targetMissing) {
+        QMessageBox box(QMessageBox::Question,tr("选择目标环境"),tr("%1 没有写明目标环境。请选择此项目面向的环境，选择会写入项目配置。").arg(QFileInfo(file).fileName()),
+                        QMessageBox::Cancel,this);
+        box.setObjectName("chooseTarget");
+        auto *vanilla = box.addButton(tr("Hacknet 原版"),QMessageBox::AcceptRole);
+        auto *pf = box.addButton("Pathfinder",QMessageBox::AcceptRole);
+        box.button(QMessageBox::Cancel)->setText(tr("取消"));
+        box.exec();
+        if (box.clickedButton() != vanilla && box.clickedButton() != pf) return;
+        const auto error = Project::changeTarget(file,box.clickedButton() == pf);
+        result = Project::open(file);
+        if (!error.isEmpty()) result.error = error;
+    }
     if (!result.error.isEmpty())
         QMessageBox::warning(this, tr("无法打开项目"), result.error);
     else
@@ -869,6 +1098,8 @@ void MainWindow::setProject(const QString &file, bool pf)
     setWindowTitle(info.completeBaseName() + " — " + title);
     m_workspace.setValue("lastDirectory", info.absolutePath());
     auto *model = new QFileSystemModel(m_tree);
+    static FileIcons icons;
+    model->setIconProvider(&icons);
     model->setReadOnly(true);
     model->setFilter(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot);
     const auto root = model->setRootPath(info.absolutePath());
@@ -896,7 +1127,7 @@ QDockWidget *MainWindow::addPanel(const QString &id, const QString &title,
     auto *caption = new QWidget;
     caption->setObjectName("caption");
     auto *row = new QHBoxLayout(caption);
-    row->setContentsMargins(0, 0, 3, 0);
+    row->setContentsMargins(0, 0, 6, 0);
     row->setSpacing(0);
     if (auto *tabs = qobject_cast<QTabWidget *>(content)) {
         tabs->tabBar()->hide();
@@ -906,36 +1137,40 @@ QDockWidget *MainWindow::addPanel(const QString &id, const QString &title,
         strip->setExpanding(false);
         for (int i = 0; i < tabs->count(); ++i) {
             if (!tabs->isTabEnabled(i)) continue;
-            strip->addTab(tabs->tabText(i));
+            // 停用的页不显示，两侧序号可能不同。
+            strip->setTabData(strip->addTab(tabs->tabText(i)), i);
         }
-        connect(strip, &QTabBar::currentChanged, tabs, &QTabWidget::setCurrentIndex);
-        connect(tabs, &QTabWidget::currentChanged, strip, &QTabBar::setCurrentIndex);
+        connect(strip, &QTabBar::currentChanged, tabs, [strip, tabs](int i) { tabs->setCurrentIndex(strip->tabData(i).toInt()); });
+        connect(tabs, &QTabWidget::currentChanged, strip, [strip](int page) {
+            for (int i = 0; i < strip->count(); ++i)
+                if (strip->tabData(i).toInt() == page) strip->setCurrentIndex(i);
+        });
         row->addWidget(strip);
     } else {
-        row->addSpacing(11);
-        if (id == "project") {
-            auto *folder = new QLabel;
-            folder->setPixmap(icon(Glyph::Folder).pixmap(16));
-            row->addWidget(folder);
-            row->addSpacing(7);
-        }
-        row->addWidget(new QLabel(title));
+        row->addSpacing(12);
+        auto *heading = new QLabel(title);
+        heading->setObjectName("captionTitle");
+        row->addWidget(heading);
     }
     row->addStretch();
     row->addSpacing(8);
     auto *detach = new QToolButton;
-    detach->setIcon(icon(Glyph::Float));
+    detach->setIcon(icon(Icon::Float));
     detach->setAccessibleName(title + tr(" 浮动或停靠"));
     detach->setToolTip(tr("浮动或停靠"));
     connect(detach, &QToolButton::clicked, dock, [dock] { dock->setFloating(!dock->isFloating()); });
     row->addWidget(detach);
     auto *close = new QToolButton;
-    close->setIcon(icon(Glyph::Close));
+    close->setIcon(icon(Icon::Close));
     close->setAccessibleName(tr("隐藏") + title);
     close->setToolTip(tr("隐藏面板"));
     connect(close, &QToolButton::clicked, dock, &QDockWidget::hide);
     row->addWidget(close);
-    caption->setMinimumHeight(32);
+    caption->setAttribute(Qt::WA_StyledBackground);
+    // 停靠布局按 sizeHint 预留标题高度，仅设固定高度会盖住内容首行。
+    constexpr int kCaptionHeight = 36;
+    row->addStrut(kCaptionHeight);
+    caption->setFixedHeight(kCaptionHeight);
     dock->setTitleBarWidget(caption);
     addDockWidget(area, dock);
     return dock;
@@ -1004,7 +1239,8 @@ void MainWindow::dropEvent(QDropEvent *event)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (!m_tabs->confirmExit()) {
+    if (!m_tabs->confirmExit() || (m_terminal->busy() &&
+            QMessageBox::question(this, tr("结束终端"), tr("终端中还有程序在运行，会一并结束。继续？")) != QMessageBox::Yes)) {
         event->ignore();
         return;
     }

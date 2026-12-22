@@ -10,7 +10,8 @@
         "TargetFolderpath": "text",
         "FileName": "text",
         "FileContents": "text"
-      }
+      },
+      "description": "新建文件"
     },
     {
       "tag": "AddMissionToHubServer",
@@ -48,7 +49,9 @@
         "TargetComp": "computer",
         "Author": "text",
         "Delay": "number"
-      }
+      },
+      "description": "向频道发送消息",
+      "value": "body"
     },
     {
       "tag": "CopyAsset",
@@ -60,7 +63,8 @@
         "DestComp": "computer",
         "DestFilePath": "text",
         "DestFileName": "text"
-      }
+      },
+      "description": "复制文件"
     },
     {
       "tag": "CrashComputer",
@@ -70,7 +74,8 @@
         "Delay": "number",
         "CrashSource": "text",
         "DelayHost": "computer"
-      }
+      },
+      "description": "使计算机崩溃"
     },
     {
       "tag": "DeleteFile",
@@ -81,7 +86,8 @@
         "FileName": "text",
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "删除文件"
     },
     {
       "tag": "SwitchToTheme",
@@ -111,7 +117,8 @@
       "attributes": {
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "取消倒计时"
     },
     {
       "tag": "AppendToFile",
@@ -122,7 +129,9 @@
         "TargetFilename": "text",
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "在文件末尾追加正文",
+      "value": "body"
     },
     {
       "tag": "KillExe",
@@ -131,7 +140,8 @@
         "ExeName": "text",
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "结束玩家正在运行的程序"
     },
     {
       "tag": "ChangeAlertIcon",
@@ -141,7 +151,8 @@
         "Target": "computer",
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "改变屏幕上方的通知图标"
     },
     {
       "tag": "HideNode",
@@ -161,7 +172,8 @@
         "Username": "text",
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "让玩家得知账户"
     },
     {
       "tag": "ChangeIP",
@@ -171,34 +183,38 @@
         "Delay": "number",
         "DelayHost": "computer",
         "NewIP": "text"
-      }
+      },
+      "description": "改变地址"
     },
     {
       "tag": "ChangeNetmapSortMethod",
       "template": "ChangeNetmapSortMethod Method=\"\"",
       "attributes": {
-        "Method": "text",
+        "Method": "enum:scatter|grid|chaos|scangrid",
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "改变网络地图的排列方式"
     },
     {
       "tag": "HideAllNodes",
       "attributes": {
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "隐藏地图上的全部节点"
     },
     {
       "tag": "SetLock",
       "template": "SetLock Module=\"\" IsLocked=\"true\"",
       "attributes": {
-        "Module": "text",
+        "Module": "enum:terminal|netmap|ram|display",
         "IsLocked": "bool",
         "Delay": "number",
         "DelayHost": "computer",
         "IsHidden": "bool"
-      }
+      },
+      "description": "锁定或隐藏界面模块"
     },
     {
       "tag": "LaunchHackScript",
@@ -248,7 +264,8 @@
       "attributes": {
         "Delay": "number",
         "DelayHost": "computer"
-      }
+      },
+      "description": "保存游戏"
     },
     {
       "tag": "ShowNode",

@@ -13,12 +13,13 @@ class QLabel;
 namespace hefw {
 class FileTabs;
 class NodeGraph;
+class SimulationHost;
 
 class PreviewPanel final : public QWidget
 {
     Q_OBJECT
 public:
-    PreviewPanel(FileTabs *tabs, QTabWidget *inspector, QTreeWidget *delays);
+    PreviewPanel(FileTabs *tabs, SimulationHost *host, QTabWidget *inspector, QTreeWidget *delays);
     QTabWidget *statePanel() const { return m_state; }
 private:
     void select(ElementRef ref);
@@ -28,6 +29,8 @@ private:
     void applySelection();
     void modify();
     FileTabs *m_tabs;
+    SimulationHost *m_host;
+    Simulation &m_sim;
     QTabWidget *m_inspector;
     QTabWidget *m_state;
     QTreeWidget *m_tree;
@@ -39,7 +42,6 @@ private:
     QToolButton *m_next, *m_complete;
     QWidget *m_media = nullptr;
     QString m_root, m_mediaPath;
-    Simulation m_sim;
     ElementRef m_ref;
 };
 }

@@ -9,7 +9,9 @@
         "recipient": "text",
         "sender": "text",
         "subject": "text"
-      }
+      },
+      "description": "收件箱中已有的邮件",
+      "value": "body"
     }
   ]
 }

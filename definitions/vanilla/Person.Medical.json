@@ -1,0 +1,26 @@
+{
+  "table": "Person.Medical",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Blood",
+      "description": "血型"
+    },
+    {
+      "tag": "Height",
+      "description": "身高，厘米"
+    },
+    {
+      "tag": "Allergies",
+      "description": "过敏原，用逗号分隔"
+    },
+    {
+      "tag": "Perscription",
+      "description": "处方，可以有多条"
+    },
+    {
+      "tag": "Notes",
+      "description": "备注"
+    }
+  ]
+}

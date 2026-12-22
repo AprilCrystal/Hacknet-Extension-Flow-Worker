@@ -4,7 +4,8 @@
   "entries": [
     {
       "tag": "thread",
-      "value": "file"
+      "value": "file",
+      "description": "帖子文件"
     }
   ]
 }

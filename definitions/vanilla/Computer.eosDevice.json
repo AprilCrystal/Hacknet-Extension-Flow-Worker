@@ -11,10 +11,19 @@
       }
     },
     {
-      "tag": "mail"
+      "tag": "mail",
+      "attributes": {
+        "username": "text",
+        "pass": "text"
+      }
     },
     {
-      "tag": "note"
+      "tag": "note",
+      "description": "便签",
+      "value": "body",
+      "attributes": {
+        "filename": "text"
+      }
     }
   ]
 }

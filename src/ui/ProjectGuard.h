@@ -19,6 +19,9 @@ public:
     void closed(ScintillaEditor *editor);
     void saved(ScintillaEditor *editor);
     void clearDrafts();
+    // 移动前停止监听该路径及其内容，之后调用 poke 重新扫描。
+    void release(const QString &path);
+    void poke() { changes.start(); }
     void checkpoint();
     void review();
     bool preflight(ScintillaEditor *text);

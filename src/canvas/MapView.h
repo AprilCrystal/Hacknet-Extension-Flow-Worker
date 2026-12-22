@@ -1,26 +1,45 @@
 #pragma once
+#include "CanvasEdit.h"
 #include "layout/FlowLayout.h"
 #include "editor/EditService.h"
+#include "ui/Theme.h"
 #include <QGraphicsView>
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QPainter>
+#include <QApplication>
 #include <QGraphicsItem>
+#include <memory>
 
 namespace hefw {
+class NodeItem;
+class GroupStage;
 class MapView final : public QGraphicsView
 {
     Q_OBJECT
 signals:
     void layoutMenu(QMenu *menu, QString section, int index, QStringList selected);
-    void axesMoved(QStringList sections, QPointF delta);
+    // nodes 为「时间轴|节点键」，只在竖直方向移动 shift。
+    void axesMoved(QStringList sections, QStringList nodes, double shift, QPointF delta);
+    // 目标不在当前视图内。
+    void placeRequested(QString section, int node);
     void elementPicked(ElementRef ref);
     void editSource(ElementRef ref);
     void nodeMenu(QMenu *menu, ElementRef ref);
     void sourceRequested(const QString &path, int line);
     void timelineRequested(const QString &path);
     void zoomChanged(int level);
+    void canvasEdit(const CanvasEdit &edit);
+    // 进入或离开分组。
+    void stageChanged(bool open);
 public:
+    // 进入分组，在组内的横向时间轴上编辑。没有可编辑内容时返回 false。
+    bool enterGroup(const QString &section, const QString &group);
+    void leaveGroup();
+    GroupStage *stage() const { return m_stage; }
+    // 编辑未能执行，恢复为源码对应的内容。
+    void revert();
+
     double freeColumn(const QString &owner) const {
         double right = 0;
         for (const auto &s : m_flow.sections)
@@ -30,13 +49,30 @@ public:
     }
     const FlowLayout &model() const { return m_flow; }
     bool containsSection(const QString &path) const { return m_positions.contains(path); }
-    void highlight(ElementRef ref);
+    // 同一源码对象在画布上的一处展示。
+    struct Place { QString section; int node; QString label; };
+    QList<Place> places(ElementRef ref) const;
+    // 当前调用链中的唯一一处，无法确定时返回 -1。
+    int preferred(const QList<Place> &places) const;
+    // 节点关联的去向，可能不在当前视图内。
+    QList<Place> targets(const QString &section, int node) const;
+    QString hint(const QString &section, int node);
+    // 颜色改变后重绘全部图元。
+    void repaint();
+    static constexpr int kFar = 25;
+    void reveal(const Place &place);
+    using Anchor = QPair<QString, QString>;
+    const Anchor &anchor() const { return m_anchor; }
+    void setAnchor(const Anchor &anchor) { m_anchor = anchor; }
+    // 返回需要用户选择的展示数量，已确定时为 0。
+    int highlight(ElementRef ref);
     void setFlow(const FlowLayout &flow, const QString &only = {});
     void focusNode(const QString &path, int node);
     void fit();
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     MapView()
     {
         setScene(new QGraphicsScene(this));
@@ -46,21 +82,34 @@ public:
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setTransformationAnchor(AnchorUnderMouse);
         setDragMode(RubberBandDrag);
-        setBackgroundBrush(QColor("#191a1c"));
+        setBackgroundBrush(theme::kCanvas);
+        connect(theme::notifier(), &theme::Notifier::changed, this, &MapView::repaint);
     }
 
     void zoom(int level)
     {
+        if (m_stage) return zoomStage(level);
         const QPointF origin = mapToScene(QPoint(0,0));
         const bool atStart = !viewport()->underMouse() && !m_positions.isEmpty() &&
             qAbs(origin.x()+82)<4 && qAbs(origin.y()+22)<4;
         m_level = qBound(5, level, 300);
         setTransform(QTransform::fromScale(m_level / 100., m_level / 100.));
+        if (m_far != (m_level < kFar)) {
+            m_far = !m_far;
+            applyDetail();
+        }
         if (atStart) alignStart();
         emit zoomChanged(m_level);
     }
 
-    int level() const { return m_level; }
+    int level() const { return m_stage ? stageLevel() : m_level; }
+    void showNotes(bool visible)
+    {
+        if (m_notes == visible) return;
+        m_notes = visible;
+        m_prints.clear();
+        rebuild();
+    }
 
 
 protected:
@@ -73,14 +122,30 @@ protected:
             event->accept();
             return;
         }
-        if (event->button() == Qt::LeftButton && !event->modifiers().testFlag(Qt::ControlModifier) && handleToggle(event->pos()))
-            return;
+        m_ready = false;
+        if (event->button() == Qt::LeftButton) {
+            if (m_far && pickSection(event))
+                return;
+            if (!event->modifiers().testFlag(Qt::ControlModifier)) {
+                m_ready = nodeAt(event->pos());
+                m_press = event->pos();
+                if (handleToggle(event->pos())) {
+                    m_ready = false;
+                    return;
+                }
+            }
+        }
         QGraphicsView::mousePressEvent(event);
     }
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
-        if (!m_drag.isEmpty()) {
+        if (m_ready && event->buttons().testFlag(Qt::LeftButton) &&
+            (event->pos() - m_press).manhattanLength() >= QApplication::startDragDistance()) {
+            m_ready = false;
+            m_grabbed = beginDrag(m_press);
+        }
+        if (dragging()) {
             moveAxes(event->pos());
             return;
         }
@@ -103,13 +168,24 @@ protected:
             event->accept();
             return;
         }
-        if (event->button() == Qt::LeftButton && !m_drag.isEmpty()) {
+        m_ready = false;
+        if (event->button() == Qt::LeftButton && dragging()) {
+            // 只是点击，没有移动。
+            if (m_dragLast == m_dragStart && mapToScene(event->pos()) == m_dragStart) {
+                settleDrag();
+                return;
+            }
             moveAxes(event->pos());
-            const auto ids = m_drag;
-            m_drag.clear();
-            viewport()->unsetCursor();
-            if (m_dragLast != m_dragStart)
-                emit axesMoved(ids, m_dragLast - m_dragStart);
+            // 按下时场景已记录抓取者，需要一并释放。
+            if (std::exchange(m_grabbed, false)) QGraphicsView::mouseReleaseEvent(event);
+            const auto ids = m_drag, nodes = m_dragNodes;
+            const auto delta = m_dragLast - m_dragStart;
+            const double shift = m_shift;
+            settleDrag();
+            if ((!ids.isEmpty() && !delta.isNull()) || (!nodes.isEmpty() && shift))
+                emit axesMoved(ids, nodes, shift, delta);
+            else
+                rebuild();
             return;
         }
         QGraphicsView::mouseReleaseEvent(event);
@@ -135,7 +211,7 @@ protected:
         } else {
             QGraphicsView::wheelEvent(event);
         }
-        if (!m_drag.isEmpty()) moveAxes(pos);
+        if (dragging()) moveAxes(pos);
     }
 
     void drawBackground(QPainter *p, const QRectF &area) override
@@ -144,7 +220,7 @@ protected:
         int step = 24;
         while (step * m_level < 1400)
             step *= 2;
-        p->setPen(QPen(QColor("#36373a"), 0));
+        p->setPen(QPen(theme::kOutline, 0));
         for (int x = qFloor(area.left() / step) * step; x <= area.right(); x += step)
             for (int y = qFloor(area.top() / step) * step; y <= area.bottom(); y += step)
                 p->drawPoint(x, y);
@@ -156,7 +232,7 @@ protected:
             if (!m_flow.stale.isEmpty()) {
                 p->save();
                 p->resetTransform();
-                p->setPen(QColor("#ffae88"));
+                p->setPen(theme::kRed);
                 p->drawText(viewport()->rect().adjusted(8, 6, -10, -6), Qt::AlignRight | Qt::AlignBottom,
                             tr("XML 无效，部分内容保留上次有效结果"));
                 p->restore();
@@ -167,18 +243,49 @@ protected:
         p->resetTransform();
         if (property("startPage").toBool() && !property("hasProject").toBool()) { p->restore(); return; }
         p->translate(viewport()->rect().center());
-        p->setPen(QColor("#b9b9b8"));
+        p->setPen(theme::kText);
         p->drawText(QRect(-150, -38, 300, 28), Qt::AlignCenter,
                     property("hasProject").toBool() ? tr("等待可用的扩展入口或任务") : tr("未打开项目"));
-        p->setPen(QColor("#8d8f94"));
+        p->setPen(theme::kMuted);
         p->drawText(QRect(-200, -4, 400, 26), Qt::AlignCenter, tr("右键拖动平移     Ctrl + 滚轮缩放"));
         p->restore();
     }
 
 private:
-    QMap<QString, QList<QGraphicsItem *>> m_parts;
-    QStringList m_drag;
+    // 每条时间轴的图元、节点图元、内容摘要和当前位置。内容不变的时间轴在重建时沿用。
+    QHash<QString, QList<QGraphicsItem *>> m_parts, m_nodes;
+    QHash<QString, QByteArray> m_prints;
+    QHash<QString, QPointF> m_placed;
+    // 阶段框和跨时间轴连线，每次重建。
+    QList<QGraphicsItem *> m_shared;
+    std::unique_ptr<MapView> m_peek;
+    struct Moving { QGraphicsItem *item; QPointF base; bool vertical; };
+    QList<Moving> m_moving;
+    QList<QGraphicsItem *> m_stretched;
+    QStringList m_drag, m_dragNodes;
+    double m_shift = 0, m_low = 0, m_high = 0;
+    bool m_far = false, m_ready = false, m_grabbed = false;
+    QPoint m_press;
+    bool dragging() const { return !m_drag.isEmpty() || !m_dragNodes.isEmpty(); }
+    bool beginDrag(QPoint at);
+    void settleDrag();
+    void applyDetail();
+    void drop(const QString &section);
+    QByteArray fingerprint(int section) const;
+    NodeItem *nodeAt(QPoint at) const;
+    GroupStage *m_stage = nullptr;
+    void zoomStage(int level);
+    int stageLevel() const;
+    struct GroupAt { QString section, group; int index = -1; };
+    GroupAt groupAt(QPoint at) const;
+    bool editable(const FlowSection &section) const;
+    bool pickSection(QMouseEvent *event);
+    void jump(const Place &place);
+    QImage picture(const Place &place);
     bool m_picking = false;
+    // 最近选中的节点，用于判断当前调用链。
+    Anchor m_anchor;
+    void remember(const QString &section, int node);
     void moveAxes(QPoint pos);
     void fitSelection();
     void keyPressEvent(QKeyEvent *event) override;
@@ -195,6 +302,7 @@ private:
     QMap<QString, QPointF> m_positions;
     QRectF m_content;
     bool m_align = true;
+    bool m_notes = true;
     QPoint m_lastPosition;
     int m_level = 100;
 };

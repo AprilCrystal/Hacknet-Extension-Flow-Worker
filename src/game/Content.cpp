@@ -1,4 +1,5 @@
 #include "VanillaAdapter.h"
+#include "game/Text.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -8,7 +9,7 @@
 namespace hefw::Content {
 QStringList templates()
 {
-    return {"Computer", "Mission", "ConditionalActions", "Faction", "HackScript", "Theme", "Person", "空白文件"};
+    return {"Computer", "Mission", "ConditionalActions", "Faction", "HackScript", "Theme", "Person", tr("空白文件")};
 }
 
 QString templateText(const QString &type, const QString &id)
@@ -47,6 +48,7 @@ GameResource script(const QString &path, const QString &source)
     GameResource doc;
     doc.kind = ResourceKind::HackScript;
     doc.source = source;
+    doc.digest = digest(source);
     doc.editable = true;
     GameElement root;
     root.customTable = root.tag = "HackScript";
@@ -79,7 +81,7 @@ GameResource script(const QString &path, const QString &source)
                 bool ok;
                 const double seconds = words.value(e.tag == "config" ? 3 : 1).toDouble(&ok);
                 if (!ok || !std::isfinite(seconds) || seconds < 0)
-                    doc.issues.append({e.line, e.tag + " 缺少有效的秒数"});
+                    doc.issues.append({e.line, "script.seconds-invalid", e.tag + tr(" 缺少有效的秒数")});
                 else if (e.tag == "config") interval = seconds;
                 else extra = seconds;
             }
@@ -92,9 +94,8 @@ GameResource script(const QString &path, const QString &source)
     return doc;
 }
 
-void resolve(GameIndex &index)
+void catalog(GameIndex &index)
 {
-    const auto &names = index.disk->names;
     for (auto [path, doc] : index.files.asKeyValueRange()) {
         if (doc.elements.isEmpty()) continue;
         bool computer = doc.kind == ResourceKind::Computer;
@@ -103,18 +104,23 @@ void resolve(GameIndex &index)
         const auto &root = doc.elements.first();
         auto id = root.attributes.value("id").trimmed().toCaseFolded();
         if (id.isEmpty()) {
-            doc.issues.append({root.line, "缺少 id，无法按 ID 定位"});
+            doc.issues.append({root.line, "id.missing", tr("缺少 id，无法按 ID 定位")});
         } else if (objects.contains(id)) {
-            doc.issues.append({root.line, "重复的 ID " + id + " · " + objects.value(id)});
+            doc.issues.append({root.line, "id.duplicate", tr("重复的 ID ") + id + " · " + objects.value(id)});
             objects[id].clear();
         } else objects.insert(id,path);
     }
-    for (auto [path, doc] : index.files.asKeyValueRange()) {
+}
+
+void resolve(const GameIndex &index, GameResource &doc)
+{
+    const auto &names = index.disk->names;
+    {
         for (auto &e : doc.elements) {
             auto link = [&](QString key, QString target) {
                 if (target.isEmpty()) return;
                 e.links[key] = target;
-                index.callers.insert(target,path);
+                doc.edges.append(target);
             };
             auto resource = [&](QString key, QString raw, bool directory = false) {
                 if (raw.isEmpty()) return;
@@ -127,13 +133,21 @@ void resolve(GameIndex &index)
                             link(key + " · " + QFileInfo(it.value()).fileName(), it.value());
                             ++count;
                         }
-                    if (!count) doc.issues.append({e.line, "目录中未找到匹配的资源 " + raw});
+                    if (!count) doc.issues.append({e.line, "resource.directory-empty", tr("目录中未找到匹配的资源 ") + raw});
                 } else {
                     if (!names.contains(clean))
-                        doc.issues.append({e.line, "未找到资源 " + raw});
+                        doc.issues.append({e.line, "resource.missing", tr("未找到资源 ") + raw});
                     link(key,names.value(clean));
                 }
             };
+            if (doc.kind == ResourceKind::Extension && e.parent == 0 && e.tag == "StartingVisibleNodes")
+                for (const auto &id : PathfinderAdapter::visibleNodes(e.text)) {
+                    const auto key = id.toCaseFolded();
+                    // 玩家自己的计算机和邮件服务器由游戏创建。
+                    if (index.computers.value(key).isEmpty() && key != "playercomp" && key != "jmail")
+                        doc.issues.append({e.line,"node.initial-unresolved",tr("无法定位初始节点 ") + id});
+                    link(id,index.computers.value(key));
+                }
             if (e.role == Role::Script && e.tag == "config") {
                 auto args = e.text.simplified().split(' ');
                 for (int n : {0,1})
@@ -148,7 +162,7 @@ void resolve(GameIndex &index)
                     auto id = value.toCaseFolded();
                     link(key, index.computers.value(id));
                     if ((e.tag == "link" || e.tag == "dlink") && key == "target" && !e.links.contains(key))
-                        doc.issues.append({e.line, "未解析计算机引用 " + value});
+                        doc.issues.append({e.line, "computer.unresolved", tr("未解析计算机引用 ") + value});
                 }
             }
             if (doc.kind == ResourceKind::Computer) {
@@ -177,8 +191,8 @@ void resolve(GameIndex &index)
                     e.expected = ResourceKind::Faction;
                     e.reference = param;
                     e.target = index.factions.value(param.toCaseFolded());
-                    if (!e.target.isEmpty()) index.callers.insert(e.target,path);
-                    else doc.issues.append({e.line, "未解析阵营 ID " + param});
+                    if (!e.target.isEmpty()) doc.edges.append(e.target);
+                    else doc.issues.append({e.line, "faction.unresolved", tr("未解析阵营 ID ") + param});
                 } else if (function == "playCustomSong" || function == "playCustomSongImmediatley")
                     resource("BGM", param.endsWith(".ogg") ? param : param + ".ogg");
                 else if (function == "setHubServer" || function == "setAssetServer")

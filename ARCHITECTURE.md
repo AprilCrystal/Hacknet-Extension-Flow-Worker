@@ -11,7 +11,7 @@
 | 源码编辑 | 原生集成 Scintilla，验证 Qt 嵌入、中文输入和项目级撤销 |
 | 流程图 | 默认在同一画布向右展开时间轴，允许独立标签页。Ctrl + 滚轮以鼠标指针为缩放中心 |
 | 授权 | 项目源码采用 [MIT 许可证](LICENSE)，暂不商业化。发布前核对第三方组件及资源的授权和随附声明 |
-| 语言 | 中文优先，预留英文。界面文案统一通过 Qt 翻译机制管理 |
+| 语言 | 中文优先，可切换英文。界面文案统一通过 Qt 翻译机制管理，译文在 `resources/en.json`，以中文原文为键 |
 
 ## 暂定实现方案
 
@@ -37,7 +37,8 @@
 | `src/layout/` | 全局流程图与时间轴布局、碰撞避让、连线路由 |
 | `src/canvas/` | 场景、视图、图形项、绘制、命中检测和手势 |
 | `src/ui/` | 主窗口、面板、对话框、控件、视图模型、源码编辑器适配 |
-| `src/preview/` | IRC、DHS、BGM、节点地图和主题预览 |
+| `src/preview/` | 游戏模拟、实时节点地图、IRC、DHS、邮件与任务页面，BGM 和主题预览 |
+| `src/terminal/` | 伪终端（Windows ConPTY、Unix pty）和终端屏幕状态 |
 | `src/publishing/` | 发布校验、过滤和独立输出目录 |
 
 根目录保留 `definitions/vanilla/` 与 `definitions/pathfinder/`，以及 `resources/`、`translations/`、`tests/`、`third_party/`、`cmake/`、`scripts/` 和 `docs/`。按功能落地逐步创建。
@@ -58,6 +59,9 @@
 - IGameAdapter 提供目标版本、语义解析、校验和定义库接口。先实现 VanillaAdapter，按 Mission、Computer、Action 等拆分解析器。PathfinderAdapter 复用原版索引，按 PF 模式补充协议、初始节点、语言和插件字段规则。PfReader 独立进程静态读取元数据。版本判断集中在适配器选择和版本规则中。
 - 画布、属性面板和源码编辑统一经过 EditorService。以 QUndoStack、QUndoCommand 实现项目级历史，协调 Scintilla 内部历史，避免一次输入被重复撤销。跨文件剪切、资源重命名等操作按事务撤销。
 - 主线程负责交互、图形项变更和呈现。文件扫描、解析、索引、诊断、布局计算和发布复制使用后台任务。传入不可变快照及修订号，仅应用仍匹配当前版本的结果。
+- 引用分析按文件拆分，结果存入各自的 GameResource。`VanillaAdapter::scan` 收到上次结果时只分析内容变化的文件，前提是文件集合、类型、语法状态以及计算机和阵营 ID 均未变化，否则全部重新分析。单文件分析只能读取其他文件的这些信息，新增规则若依赖更多内容，须同步修改 `alike`。FlowCache 按任务保存时间轴，并记录展开时读取过的文件。
+- 模拟状态由 SimulationHost 持有，侧栏「模拟」和 GamePage 共用。用户操作以函数形式记录，源码变化后从头重放。NetLayout 负责节点位置，不依赖界面。
+- ManagerPage 和 FlowEditor 不直接写文件，修改经 EditService 生成 Change 后由 FileTabs 应用。源码重新解析前到达的修改先排队。GroupStage 绘制组内时间轴，通过 CanvasEdit 提交操作。
 
 ### 代码规范
 

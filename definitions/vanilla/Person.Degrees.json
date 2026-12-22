@@ -1,0 +1,15 @@
+{
+  "table": "Person.Degrees",
+  "version": "5.069",
+  "entries": [
+    {
+      "tag": "Degree",
+      "attributes": {
+        "uni": "text",
+        "gpa": "number"
+      },
+      "description": "正文是学位名称",
+      "template": "Degree uni=\"\" gpa=\"4.0\""
+    }
+  ]
+}

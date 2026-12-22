@@ -1,6 +1,6 @@
 #include "Identity.h"
+#include "game/Text.h"
 #include "editor/EditService.h"
-#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QDir>
@@ -12,10 +12,6 @@
 namespace hefw {
 namespace {
 QString uuid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
-QString digest(const QString &s) {
-    return QString::fromLatin1(QCryptographicHash::hash(s.toUtf8(),QCryptographicHash::Sha256).toHex());
-}
-
 QJsonObject describe(const GameElement &e)
 {
     QString content = e.tag + '\n' + e.text;
@@ -63,6 +59,14 @@ void IdentityBook::prepare(const Change &change, const GameIndex &before)
     }
 }
 
+void IdentityBook::move(const QString &from, const QString &to)
+{
+    pending.clear();
+    for (const auto &path : heads.keys())
+        if (path == from || path.startsWith(from + "/"))
+            heads.insert(to + path.mid(from.size()), heads.take(path));
+}
+
 void IdentityBook::reconcile(GameIndex &index)
 {
     renamed.clear();
@@ -71,7 +75,7 @@ void IdentityBook::reconcile(GameIndex &index)
     QMap<QString,QString> hashes;
     for (auto [path,doc] : std::as_const(index.files).asKeyValueRange()) {
         if (doc.malformed || doc.elements.isEmpty()) continue;
-        hashes[path] = digest(doc.source);
+        hashes[path] = doc.digest.isEmpty() ? digest(doc.source) : doc.digest;
         if (!heads.contains(path)) added[hashes[path]] << path;
     }
     for (auto it = heads.begin(); it != heads.end(); ++it)
@@ -88,10 +92,24 @@ void IdentityBook::reconcile(GameIndex &index)
         if (hashes.value(path) == hint.digest)
             for (const auto &id : hint.moved) taken.insert(id);
 
-    for (auto [path,doc] : index.files.asKeyValueRange()) {
+    const auto paths = index.files.keys();
+    for (const auto &path : paths) {
         if (!hashes.contains(path)) continue;
         const auto hash = hashes.value(path);
         auto record = heads.value(path).toObject();
+        // 沿用的文件已带有标识，核对后不再逐条写入。
+        const auto &seen = *index.files.constFind(path);
+        const auto listed = record["objects"].toArray();
+        if (!seen.uuid.isEmpty() && record["id"].toString() == seen.uuid && record["digest"].toString() == hash
+            && !pending.contains(path) && !documents.contains(seen.uuid) && listed.size() == seen.elements.size()
+            && listed.first().toObject()["id"].toString() == seen.elements.first().uuid
+            && listed.last().toObject()["id"].toString() == seen.elements.last().uuid
+            && std::none_of(seen.elements.cbegin(),seen.elements.cend(),[&](const auto &e) { return e.uuid.isEmpty() || taken.contains(e.uuid); })) {
+            documents.insert(seen.uuid);
+            for (const auto &e : seen.elements) taken.insert(e.uuid);
+            continue;
+        }
+        auto &doc = index.files[path];
         QString document = record["id"].toString();
         if (QUuid(document).isNull() || documents.contains(document)) document = uuid();
         documents.insert(document);
@@ -183,21 +201,21 @@ void IdentityBook::reconcile(GameIndex &index)
 QString IdentityBook::publish(const QSet<QString> &dirty)
 {
     if (fileName.isEmpty()) return {};
-    if (!writable) return "身份文件不可读或版本不兼容，未覆盖";
+    if (!writable) return tr("身份文件不可读或版本不兼容，未覆盖");
     // Publish one consistent snapshot. Never persist half of a cross-file move.
     if (!dirty.isEmpty() || heads == saved) return {};
-    if (!QDir().mkpath(QFileInfo(fileName).absolutePath())) return "无法创建 .hefw 目录";
+    if (!QDir().mkpath(QFileInfo(fileName).absolutePath())) return tr("无法创建 .hefw 目录");
     QLockFile lock(fileName + ".lock");
-    if (!lock.tryLock()) return "身份文件正被其他进程使用";
+    if (!lock.tryLock()) return tr("身份文件正被其他进程使用");
     QFile current(fileName);
     if ((current.exists() && (!current.open(QIODevice::ReadOnly) || current.readAll() != raw))
         || (!current.exists() && !raw.isEmpty()))
-        return "身份文件已在外部修改，请重新打开项目。未覆盖外部版本";
+        return tr("身份文件已在外部修改，请重新打开项目。未覆盖外部版本");
     current.close();
     const auto data = QJsonDocument(QJsonObject{{"version",1},{"documents",heads}}).toJson(QJsonDocument::Compact);
     QSaveFile out(fileName);
     if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit())
-        return "身份文件保存失败 · " + out.errorString();
+        return tr("身份文件保存失败 · ") + out.errorString();
     saved = heads;
     raw = data;
     return {};

@@ -4,18 +4,23 @@
   "entries": [
     {
       "tag": "agent",
-      "template": "agent name=\"\" pass=\"\"",
+      "template": "agent name=\"\"",
       "attributes": {
         "name": "text",
-        "pass": "text"
-      }
+        "pass": "text",
+        "color": "color"
+      },
+      "description": "成员和名字颜色"
     },
     {
       "tag": "user",
       "template": "user name=\"\"",
       "attributes": {
-        "name": "text"
-      }
+        "name": "text",
+        "pass": "text",
+        "color": "color"
+      },
+      "description": "成员和名字颜色"
     }
   ]
 }

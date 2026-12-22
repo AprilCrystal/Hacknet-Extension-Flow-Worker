@@ -38,6 +38,7 @@
 | `src/canvas/` | 场景、视图、图形项、绘制、命中检测和手势 |
 | `src/ui/` | 主窗口、面板、对话框、控件、视图模型、源码编辑器适配 |
 | `src/preview/` | 游戏模拟、实时节点地图、IRC、DHS、邮件与任务页面，BGM 和主题预览 |
+| `src/gametest/` | 在真实游戏中测试：路线推算、游戏内插件的源码、安装与启动、状态读取 |
 | `src/terminal/` | 伪终端（Windows ConPTY、Unix pty）和终端屏幕状态 |
 | `src/publishing/` | 发布校验、过滤和独立输出目录 |
 

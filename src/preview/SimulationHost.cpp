@@ -8,7 +8,7 @@ SimulationHost::SimulationHost(FileTabs *tabs) : QObject(tabs), m_tabs(tabs)
     connect(&m_timer, &QTimer::timeout, this, [this] {
         const int before = sim.revision;
         // 系统休眠或界面卡顿后不一次补上全部时间。
-        double next = sim.now + qMin(1000LL, m_clock.restart()) / 1000. * m_speed;
+        double next = sim.now + qMin(1000LL, m_clock.restart()) / 1000.;
         if (m_autoPause) next = qMin(next,sim.nextTime());
         sim.advanceTo(next);
         if (sim.stopped || (m_autoPause && sim.processes.isEmpty())) play(false);

@@ -3,6 +3,7 @@
 #include "Theme.h"
 #include <QMainWindow>
 #include <QSet>
+#include <functional>
 
 class QSettings;
 class QTreeView;
@@ -10,6 +11,7 @@ class QLabel;
 
 namespace hefw {
 class FileTabs;
+class GameTest;
 class TerminalPanel;
 
 class MainWindow final : public QMainWindow
@@ -36,6 +38,10 @@ protected:
 private:
     FileTabs *m_tabs = nullptr;
     TerminalPanel *m_terminal = nullptr;
+    GameTest *m_test = nullptr;
+    // 打开测试前的确认，target 为空时从扩展开头开始。
+    void testInGame(const QString &target);
+    std::function<void()> m_showTest;
     void initializeProject(bool create);
     void setProject(const QString &file, bool pf = false);
     QString m_projectFile;

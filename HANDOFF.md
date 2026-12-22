@@ -21,9 +21,33 @@ git worktree add -b codex/node-simulator ../HEFW-dev origin/codex/node-simulator
 
 `src/preview/VirtualSystem.cpp` 的 command、launch、completions 共用虚拟节点数据。`SystemPanel.cpp` 的 Prompt 在行尾接收 Tab，重复按可轮选，Shift+Tab 反向。支持命令、可见 ID/IP、PID、虚拟目录和含空格文件名、内置及 Mod 程序名。空输入保留焦点导航。`tests/WindowTest.cpp` 的 nodeSystem 覆盖代表场景。`SimulationHost` 管理本地重放，禁止把重放直接发给真游戏。
 
-**仍待实现**　现在的 EXE 是 C++ 模拟，不能显示真实 Mod 的自定义 UI。尚未启动 HNPF、安装插件、联调暂停和热替换，也未实现真游戏驱动的流程图高亮。用户希望在子窗口操作真实 HNPF，暂停后改资源，再看到当前任务位置。
+**仍待实现**　现在的 EXE 是 C++ 模拟，不能显示真实 Mod 的自定义 UI。真实游戏由下节的「在游戏中测试」启动，目前只到任务一级。调试命令、事件日志、单个动作的高亮和热替换尚未实现。
+
+## 在游戏中测试（深度测试）
+
+浅层检查用模拟，深层测试启动真实可见的 HNPF，由使用者自己操作。使用者已明确不要隐藏窗口、自动测试、结果对比和倍速。
+
+| 文件 | 内容 |
+|---|---|
+| [Route.cpp](src/gametest/Route.cpp) | 在模拟的副本上搜索从开头到目标任务的路线，输出步骤列表 |
+| [GameTestPlugin.cs](src/gametest/GameTestPlugin.cs) | 游戏内的插件。逐步执行路线，之后每 10 帧写一次状态。只能用 C# 5 语法 |
+| [GameTest.cpp](src/gametest/GameTest.cpp) | 检查和查找游戏、用系统的 csc.exe 编译并安装插件、启动和关闭进程、读取状态 |
+| [GameTestDialog.cpp](src/ui/GameTestDialog.cpp)、[GameTestPanel.cpp](src/ui/GameTestPanel.cpp) | 启动前的确认与游戏位置、底部的状态面板 |
+
+- 插件在使用者的电脑上对照实际的游戏文件编译，因此不随库分发 DLL。源码或游戏文件变化时重新编译。只有环境变量 `HEFW_GAME_TEST` 指向计划文件时才工作。
+- 计划和状态都是临时文件夹中的 JSON。步骤种类在 Route.h 与插件的 Perform 中一一对应，延迟轮数上限也要保持一致。
+- 没有使用 Bridge 传状态，因为它在一个游戏进程内只接受 4096 次请求。Bridge 与 Freezer 留给之后的调试命令和暂停。
+- 路线只决定步骤，不会把模拟的重放发给游戏。结束任务、接取和提交合约都调用游戏自己的方法。每一步先核对当前任务，不一致就停下。
+- 任务的分支：原版在回信完成分支后，会清空后续任务自带的分支。Pathfinder 5.3.4 源码中的 KeepBranchesOnMailMissionCompletion 去掉了这一行为，较早的版本没有。`GameTest::clearsBranches` 按所选游戏的 PathfinderAPI.dll 判断，插件也在运行时自行判断。
+- 计时：`DelayMission` 用真实时钟计时，延迟动作用游戏时间，而且游戏不限定帧率。跳转时插件把两者放在同一个时钟上推进，到达所选任务后恢复原速、从头计时。步骤中的 `ends` 表示当前任务会在推进途中自行完成（`activeCheck`），与 Simulation 的 `finish()` 对应。DHS 合约开启 `activeCheck` 时也由游戏直接结束，不经过频道提交。
+- HNC：没有大厅和角色时，HNC 跳过带 `players` 的动作，并把组队合约的接取改为申请锁定。插件发现接取被拦下时按游戏原来的步骤接取，记为 `claimed`，在面板中提示。
+- 验证状态：2026-12-23 已在 Windows 上完成构建、csc 编译、安装、启动游戏和读取状态，首次真机跳转在 HNC_Grayline 的计时任务处停下，原因即上面的计时问题。修正后的插件只在无画面环境（反编译的游戏源码，不含 Pathfinder 和 HNC 本体）中跑过，HNC 的行为是模拟的，**仍需真机复测**。Steam 查找和扩展自带插件时的确认页面也需要真机验收。
+- 待办（使用者要求稍后再做）：HNC 单独适配。HNC 按 `players`、`group` 把动作和任务分给不同玩家，需要多视角，例如按角色切换推算、预览和测试。目前这些属性不参与推算。
+- 后续可由 Bridge 发送调试命令。事件日志可参考 Hacknet-Connected 的 ServerClientEventsMod，相关项目及来源见致谢。[事件日志示例](https://github.com/LDTchara/Hacknet-Connected/tree/3b0119a909936aa9c501dcefb2dcdd619b16a11f/ServerClientEventsMod) · [致谢](ACKNOWLEDGEMENTS.md#游戏测试设计参考)
 
 ## 推荐实施顺序
+
+以下为早期建议，第 1、2 条的嵌入画面和由 Bridge 读取状态已由上节的做法取代，其余供实现暂停、热替换和动作高亮时参考。
 
 1. 保留本地模拟模式。先做可选 Qt 停靠面板，用户选择本机 HNPF 和测试扩展副本，QProcess 启动独立进程，按 PID 绑定实例。先用 Bridge Host 的 stdio JSON-RPC 和 `hnpb_ui capture` 显示单帧 PNG，验证 EXE 界面与交互。capture 会额外 Draw，不能当作无副作用的连续视频。需要原生嵌入时再测 HWND、DPI、焦点和退出恢复。只关闭本工具启动的进程。
 2. 阅读 [Bridge 工具契约](https://github.com/AprilCrystal/HacknetPathfinderBridge/blob/db52e9ad5b38805d595b277f837ab2d271aaec16/docs/tools.md) 和 [Freezer](https://github.com/AprilCrystal/HacknetPathfinderBridge/tree/db52e9ad5b38805d595b277f837ab2d271aaec16/AuxiliaryMods/Freezer)。先 instances，再 state，首次只观察须显式 pause=false。按 sessionEpoch 控制 pause、advance、resume，分别记录 Update 和 Draw 预算。检查 structuredContent.ok。换存档、重连后清空旧 epoch、UI revision、选中位置及队列。
@@ -318,6 +342,7 @@ HEFW 仓库和游戏扩展项目是两套独立数据。若只继续开发编辑
 | 布局和绘制 | [FlowLayout.cpp](src/layout/FlowLayout.cpp)、[MapView.cpp](src/canvas/MapView.cpp)、[MapView.h](src/canvas/MapView.h) | 构造节点与边、分栏计时、组框、分支和汇合、实际路由、绘制与鼠标交互。部分输入处理在头文件 |
 | 模拟与诊断 | [Simulation.cpp](src/preview/Simulation.cpp)、[Diagnostics.cpp](src/preview/Diagnostics.cpp)、[PreviewPanel.cpp](src/preview/PreviewPanel.cpp)、[FilePreview.cpp](src/ui/FilePreview.cpp) | 模拟队列和状态、检查规则、IRC/DHS、节点图、主题、媒体和插件预览 |
 | 游戏预览 | [GamePage.cpp](src/preview/GamePage.cpp)、[SimulationHost.cpp](src/preview/SimulationHost.cpp)、[NetLayout.cpp](src/preview/NetLayout.cpp)、[NetMapView.cpp](src/preview/NetMapView.cpp) | 共享模拟状态与操作重放、节点位置计算、实时地图、IRC/DHS、邮件和任务页面 |
+| 在游戏中测试 | [Route.cpp](src/gametest/Route.cpp)、[GameTest.cpp](src/gametest/GameTest.cpp)、[GameTestPlugin.cs](src/gametest/GameTestPlugin.cs) | 见文首「在游戏中测试」一节 |
 | 扩展发布 | [Publisher.cpp](src/publishing/Publisher.cpp) | 过滤文件、暂存副本、复扫和确认后提交。UI 入口在 MainWindow::publishExtension |
 | 验收 | [WindowTest.cpp](tests/WindowTest.cpp)、[PfFixture.cs](tests/PfFixture.cs) | Qt 测试和自建静态注册夹具。新增规则尽量用可分发的最小样例覆盖 |
 

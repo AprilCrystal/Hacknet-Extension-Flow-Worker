@@ -63,6 +63,8 @@ public:
     // 当前任务来自 DHS 合约时，为该 DHS 所在的节点。
     QString contractHost;
     QSet<QString> admins;
+    // 已完成的任务数，用来区分任务是完成了还是被替换。
+    int missionsDone = 0;
     // 手动勾选为已达成的目标。
     QSet<int> ticked;
     // 每次状态变化后递增，界面据此判断是否需要刷新。
@@ -78,8 +80,10 @@ public:
     void advance();
     // 推进到指定时刻，依次处理途中的事件。
     void advanceTo(double time);
-    // 完成当前任务。传入分支任务的路径时改为完成该分支。
+    // 完成当前任务。传入分支任务的路径时改为完成该分支。来自 DHS 的合约视为在频道内提交。
     void complete(const QString &branch = {});
+    // 结束任务，不经过合约板。自动检查的任务达成目标后由游戏这样结束，DHS 合约也不例外。
+    void finish(const QString &branch = {});
     bool goalDone(const GameElement &goal) const;
     // 当前任务的目标是否全部达成。
     bool ready() const;
@@ -96,6 +100,8 @@ public:
     void abandon();
     // 接受 ID、名称或 IP，返回统一写法的 ID。
     QString nodeId(const QString &text) const;
+    // 元素所指节点的 ID，没有时返回空。
+    QString targetOf(const GameElement &e) const;
     // 计算机文件中指定标签的元素，没有时返回空。
     const GameElement *daemon(const QString &id, const QString &tag) const;
     void changeFlags(QString values, bool add);
@@ -130,7 +136,6 @@ private:
     void finishContract();
     void say(const QString &id, const QString &author, const QString &text, ElementRef ref = {}, double time = -1);
     void syncContracts(const QString &id);
-    QString targetOf(const GameElement &e) const;
     void settle();
     void record(ElementRef ref, QString text);
     void enqueue(ElementRef ref);

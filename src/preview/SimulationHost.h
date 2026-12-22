@@ -24,8 +24,6 @@ public:
     void reset(bool skipStartingActions = false);
     void play(bool on);
     bool playing() const { return m_timer.isActive(); }
-    void setSpeed(double speed) { m_speed = speed; }
-    double speed() const { return m_speed; }
     // 预览开始的时刻，用于显示消息时间。
     QDateTime began() const { return m_began; }
 
@@ -46,7 +44,6 @@ private:
     QTimer m_timer;
     QElapsedTimer m_clock;
     QDateTime m_began = QDateTime::currentDateTime();
-    double m_speed = 1;
     bool m_skip = false, m_autoPause = false;
 };
 }

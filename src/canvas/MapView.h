@@ -103,6 +103,10 @@ public:
     }
 
     int level() const { return m_stage ? stageLevel() : m_level; }
+    // 标出真实游戏当前所在的任务，不改变选中内容和视图位置。传空清除。
+    void setLive(const QString &mission);
+    const QString &live() const { return m_live; }
+    bool marked() const { return m_mark; }
     void showNotes(bool visible)
     {
         if (m_notes == visible) return;
@@ -256,6 +260,9 @@ private:
     QHash<QString, QList<QGraphicsItem *>> m_parts, m_nodes;
     QHash<QString, QByteArray> m_prints;
     QHash<QString, QPointF> m_placed;
+    QString m_live;
+    QGraphicsItem *m_mark = nullptr;
+    void mark();
     // 阶段框和跨时间轴连线，每次重建。
     QList<QGraphicsItem *> m_shared;
     std::unique_ptr<MapView> m_peek;

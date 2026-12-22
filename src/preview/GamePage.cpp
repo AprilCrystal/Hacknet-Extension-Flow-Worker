@@ -5,7 +5,6 @@
 #include "ui/FileTabs.h"
 #include "ui/Theme.h"
 #include <QCheckBox>
-#include <QComboBox>
 #include <QFileInfo>
 #include <QLabel>
 #include <QListWidget>
@@ -62,11 +61,6 @@ GamePage::GamePage(FileTabs *tabs, SimulationHost *host) : m_tabs(tabs), m_host(
     m_play = button(tr("播放"), "gamePlay", tr("按实际时间运行延迟动作"));
     m_step = button(tr("下一刻"), "gameStep", tr("直接跳到下一个延迟动作"));
     auto *reset = button(tr("重置"), "gameReset", tr("回到开局状态"));
-    auto *speed = new QComboBox;
-    speed->setObjectName("gameSpeed");
-    speed->setAccessibleName(tr("播放速度"));
-    for (double v : {1., 2., 5., 10., 60.}) speed->addItem(QString::number(v) + " ×", v);
-    speed->setCurrentIndex(qMax(0, speed->findData(host->speed())));
     m_clock = label({}, "time");
     m_clock->setFont(theme::mono(13));
     m_clock->setWordWrap(false);
@@ -77,7 +71,6 @@ GamePage::GamePage(FileTabs *tabs, SimulationHost *host) : m_tabs(tabs), m_host(
         b->setProperty("boxed", true);
         row->addWidget(b);
     }
-    row->addWidget(speed);
     row->addSpacing(6);
     row->addWidget(m_clock);
     row->addSpacing(6);
@@ -269,7 +262,6 @@ GamePage::GamePage(FileTabs *tabs, SimulationHost *host) : m_tabs(tabs), m_host(
     connect(m_play, &QToolButton::clicked, this, [this] { m_host->play(!m_host->playing()); });
     connect(m_step, &QToolButton::clicked, host, &SimulationHost::step);
     connect(reset, &QToolButton::clicked, this, [this] { m_seen.clear(); m_read.clear(); m_host->reset(); });
-    connect(speed, &QComboBox::currentIndexChanged, this, [this, speed] { m_host->setSpeed(speed->currentData().toDouble()); });
     connect(host, &SimulationHost::playingChanged, this, [this](bool on) { m_play->setText(on ? tr("暂停") : tr("播放")); });
     connect(names, &QCheckBox::toggled, this, [this](bool on) { m_map->labels = on; m_map->update(); });
     connect(all, &QCheckBox::toggled, this, [this](bool on) { m_map->undiscovered = on; m_map->update(); });

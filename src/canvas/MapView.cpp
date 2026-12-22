@@ -482,6 +482,46 @@ public:
     }
 };
 
+// 真实游戏当前所在的任务。作为首节点的子图元，随时间轴一起移动。
+class LiveMark final : public QGraphicsItem
+{
+public:
+    // 远景时框住整条时间轴。
+    QRectF whole;
+    LiveMark(NodeItem *head, const QRectF &space) : QGraphicsItem(head), whole(space)
+    {
+        setAcceptedMouseButtons(Qt::NoButton);
+        setData(6,"live");
+    }
+    QRectF boundingRect() const override { return whole.united(parentItem()->boundingRect()).adjusted(-60,-110,60,60); }
+    QPainterPath shape() const override { return {}; }
+    void paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *) override
+    {
+        const double lod = QStyleOptionGraphicsItem::levelOfDetailFromTransform(p->worldTransform());
+        const bool distant = lod * 100 < MapView::kFar - .5;
+        const double line = qMin(2/lod,20.), gap = line * 1.5;
+        const auto body = (distant ? whole : static_cast<NodeItem *>(parentItem())->rect()).adjusted(-gap,-gap,gap,gap);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(theme::kGreen,line));
+        p->drawRoundedRect(body,6+gap,6+gap);
+        // 远景时各任务紧挨着，标签会被上一个任务盖住，只留边框。
+        if (distant) return;
+        const auto font = theme::font(qRound(qBound(11.,11/lod,44.)),QFont::DemiBold);
+        const double size = font.pixelSize();
+        const auto text = MapView::tr("游戏中");
+        const QRectF tag(body.left(),body.top()-size*1.9,QFontMetricsF(font).horizontalAdvance(text)+size*2.1,size*1.7);
+        p->setPen(Qt::NoPen);
+        p->setBrush(theme::kGreen);
+        p->drawRoundedRect(tag,size*.35,size*.35);
+        p->setBrush(theme::kCanvas);
+        const QPointF at(tag.left()+size*.6,tag.center().y());
+        p->drawPolygon(QPolygonF{at-QPointF(0,size*.4),at+QPointF(size*.65,0),at+QPointF(0,size*.4)});
+        p->setFont(font);
+        p->setPen(theme::kCanvas);
+        p->drawText(tag.adjusted(size*1.55,0,0,0),Qt::AlignVCenter | Qt::AlignLeft,text);
+    }
+};
+
 // 阶段标题。远景时放大到标题栏能容纳的上限。
 class PhaseTitle final : public QGraphicsItem
 {
@@ -537,6 +577,25 @@ bool MapView::pickSection(QMouseEvent *event)
     emit elementPicked({item->node.path,item->node.ordinal});
     m_picking = false;
     return true;
+}
+
+void MapView::setLive(const QString &mission)
+{
+    if (m_live == mission) return;
+    m_live = mission;
+    mark();
+}
+
+void MapView::mark()
+{
+    delete std::exchange(m_mark,nullptr);
+    if (m_live.isEmpty() || !m_nodes.contains(m_live)) return;
+    for (const auto &s : std::as_const(m_flow.sections)) {
+        if (s.path != m_live) continue;
+        m_mark = new LiveMark(static_cast<NodeItem *>(m_nodes.value(m_live).first()),
+                              s.extent(m_folded.contains(s.path)).translated(-s.nodes.first().box.topLeft()));
+        return;
+    }
 }
 
 void MapView::applyDetail()
@@ -880,6 +939,8 @@ void MapView::rebuild()
     for (auto *item : scene()->selectedItems())
         if (auto *node = dynamic_cast<NodeItem *>(item)) selection.insert(identity(node));
     if (dragging()) settleDrag();
+    // 首节点可能重建，标记先移除，最后再补上，不影响内容范围。
+    delete std::exchange(m_mark,nullptr);
     qDeleteAll(std::exchange(m_shared,{}));
     m_positions.clear();
     setRenderHint(QPainter::Antialiasing);
@@ -1200,6 +1261,7 @@ void MapView::rebuild()
     m_startMargin = qMin(240., 82. + 26.*qMax(0, int(channels.size())-2));
     m_content = scene()->itemsBoundingRect().adjusted(-18, -22, 18, 22);
     setSceneRect(m_content.adjusted(-5000, -5000, 5000, 5000));
+    mark();
     if (m_align && isVisible())
         alignStart();
     else {

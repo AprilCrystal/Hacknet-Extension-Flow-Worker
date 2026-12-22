@@ -79,6 +79,8 @@ public:
     void setSplit(bool enabled);
     // 是否在所有画布上显示源码注释。
     void showNotes(bool visible);
+    // 在所有画布上标出真实游戏当前所在的任务，传空清除。
+    void setLive(const QString &mission);
     void highlight(ElementRef ref);
     // 在流程图中定位，多处展示且无法判断时在 at 处列出供选择。
     void revealInFlow(ElementRef ref, QPoint at);
@@ -141,6 +143,7 @@ private:
     bool m_pf = false;
     bool m_splitEnabled = false;
     bool m_notes = true;
+    QString m_live;
     bool m_editing = false;
     std::shared_ptr<const FlowLayout> m_flow;
     void activate(QWidget *page);

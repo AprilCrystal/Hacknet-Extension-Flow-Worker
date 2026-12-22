@@ -3,7 +3,6 @@
 #include <QSet>
 #include <QWidget>
 
-class QComboBox;
 class QLabel;
 class QListWidget;
 class QScrollArea;

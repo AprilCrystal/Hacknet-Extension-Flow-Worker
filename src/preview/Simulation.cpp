@@ -152,10 +152,15 @@ void Simulation::enter(QString path, bool send)
 
 void Simulation::complete(const QString &branch)
 {
+    if (!stopped && branch.isEmpty() && !contractHost.isEmpty() && index.files.contains(mission)) finishContract();
+    else finish(branch);
+}
+
+void Simulation::finish(const QString &branch)
+{
     const auto previous = branch.isEmpty() ? mission : branch;
     const auto doc = index.files.constFind(previous);
     if (stopped || mission.isEmpty() || doc == index.files.cend()) return;
-    if (branch.isEmpty() && !contractHost.isEmpty()) return finishContract();
     const auto current = mission;
     completed = true;
     // 目标达成后，等待任务完成的条件先于回信触发。
@@ -171,8 +176,10 @@ void Simulation::complete(const QString &branch)
     });
     for (const auto &e : doc->elements) if (e.role == Role::Next) next = e.target;
     record({previous,0},tr("完成 ") + QFileInfo(previous).fileName());
+    ++missionsDone;
     // 游戏先载入后续任务，再执行本任务的结束命令。
     mission.clear();
+    contractHost.clear();
     if (!next.isEmpty()) enter(next);
     if (last) lastMission = previous;
     closingScope = last;
@@ -190,6 +197,7 @@ void Simulation::finishContract()
     if (stopped || mission != previous) return;
     const auto &doc = index.files.constFind(previous).value();
     record({previous,0},tr("完成合约 ") + QFileInfo(previous).fileName());
+    ++missionsDone;
     mission.clear();
     contractHost.clear();
     for (const auto &e : doc.elements)
@@ -557,10 +565,10 @@ void Simulation::drain()
     settle();
     running = false;
     // 自动检查的任务在目标达成后立即结束。没有目标的任务留给使用者推进，避免一次跳过整条流程。
-    if (stopped || completed || mission.isEmpty() || !contractHost.isEmpty()) return;
+    if (stopped || completed || mission.isEmpty()) return;
     const auto doc = index.files.constFind(mission);
     if (doc == index.files.cend() || doc->elements.first().attributes.value("activeCheck").compare("true",Qt::CaseInsensitive)) return;
-    if (std::any_of(doc->elements.cbegin(),doc->elements.cend(),[](const auto &e) { return e.role == Role::Goal; }) && ready()) complete();
+    if (std::any_of(doc->elements.cbegin(),doc->elements.cend(),[](const auto &e) { return e.role == Role::Goal; }) && ready()) finish();
 }
 
 void Simulation::settle()

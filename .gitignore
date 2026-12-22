@@ -1,6 +1,7 @@
 /build/
 /CMakeUserPresets.json
 /.cache/
+/references/
 /HEFW-*-Windows-x64.zip
 
 # WindowTest screenshots

@@ -321,9 +321,20 @@ void FileTabs::showNotes(bool visible)
             view->showNotes(visible);
 }
 
+void FileTabs::setLive(const QString &mission)
+{
+    if (m_live == mission) return;
+    m_live = mission;
+    m_split->setLive(mission);
+    for (int i = 0; i < m_stack->count(); ++i)
+        if (auto *view = qobject_cast<MapView *>(m_stack->widget(i)))
+            view->setLive(mission);
+}
+
 void FileTabs::connectMap(MapView *map)
 {
     map->showNotes(m_notes);
+    map->setLive(m_live);
     connect(map, &MapView::elementPicked, this, [this, map](ElementRef ref) {
         if (map != m_split)
             m_split->setAnchor(map->anchor());

@@ -16,7 +16,7 @@ target_link_libraries(hefw_xml PUBLIC Qt6::Core PRIVATE tree_xml)
 add_library(hefw_project STATIC src/project/Project.cpp src/project/Project.h)
 add_custom_target(hefw_definitions COMMAND "${CMAKE_COMMAND}" -E copy_directory
     "${PROJECT_SOURCE_DIR}/definitions" "${CMAKE_CURRENT_BINARY_DIR}/definitions")
-add_library(hefw_game STATIC src/publishing/Publisher.cpp src/game/Definitions.cpp src/game/VanillaAdapter.cpp src/game/Pathfinder.cpp src/game/Content.cpp src/preview/Simulation.cpp src/preview/VirtualSystem.cpp src/preview/NetLayout.cpp src/preview/Diagnostics.cpp)
+add_library(hefw_game STATIC src/publishing/Publisher.cpp src/game/Definitions.cpp src/game/VanillaAdapter.cpp src/game/Pathfinder.cpp src/game/Content.cpp src/preview/Simulation.cpp src/preview/VirtualSystem.cpp src/preview/NetLayout.cpp src/preview/Diagnostics.cpp src/gametest/Route.cpp)
 add_library(hefw_layout STATIC src/layout/FlowLayout.cpp)
 target_link_libraries(hefw_layout PUBLIC hefw_game)
 if(WIN32)
@@ -54,6 +54,9 @@ add_library(hefw_ui STATIC src/preview/PreviewPanel.h src/preview/PreviewPanel.c
     src/ui/RenameDialog.cpp src/ui/RenameDialog.h
     src/ui/DeleteDialog.cpp src/ui/DeleteDialog.h
     src/ui/TerminalPanel.cpp src/ui/TerminalPanel.h
+    src/gametest/GameTest.cpp src/gametest/GameTest.h
+    src/ui/GameTestDialog.cpp src/ui/GameTestDialog.h
+    src/ui/GameTestPanel.cpp src/ui/GameTestPanel.h
     src/ui/EntryDialog.cpp src/ui/EntryDialog.h
     src/ui/ProjectDialog.cpp src/ui/ProjectDialog.h
     src/ui/FlowEditor.cpp src/ui/FlowEditor.h
@@ -61,6 +64,7 @@ add_library(hefw_ui STATIC src/preview/PreviewPanel.h src/preview/PreviewPanel.c
     src/ui/ManagerPage.cpp src/ui/ManagerPage.h
     src/ui/XmlAssist.cpp src/ui/ScintillaEditor.cpp src/ui/ScintillaEditor.h
     src/ui/ProjectGuard.cpp src/ui/FileTabs.cpp src/ui/Workspace.cpp src/ui/FileTabs.h src/ui/FilePreview.cpp)
+qt_add_resources(hefw_ui gametest PREFIX /hefw BASE src/gametest FILES src/gametest/GameTestPlugin.cs)
 target_include_directories(hefw_ui PRIVATE "${MEDIA_ROOT}/include/qt6")
 target_link_libraries(hefw_ui PRIVATE "${MEDIA_ROOT}/lib/libQt6MultimediaWidgets.dll.a"
     "${MEDIA_ROOT}/lib/libQt6Multimedia.dll.a")

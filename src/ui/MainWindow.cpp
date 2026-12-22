@@ -20,6 +20,8 @@
 #include "ManagerPage.h"
 #include "ProjectDialog.h"
 #include "GamePanel.h"
+#include "GameTestDialog.h"
+#include "GameTestPanel.h"
 #include <QMimeData>
 #include <QApplication>
 #include <QPushButton>
@@ -582,7 +584,25 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     connect(m_tabs, &FileTabs::rootChanged, m_terminal, &TerminalPanel::setFolder);
     auto *search = new SearchPanel(m_tabs);
     output->addTab(search, tr("搜索"));
+    m_test = new GameTest(m_workspace,this);
+    auto *test = new GameTestPanel(m_tabs,m_test);
+    output->addTab(test, tr("游戏测试"));
     auto *bottom = addPanel("output", tr("输出"), output, Qt::BottomDockWidgetArea);
+    m_showTest = [this, output, test, bottom] {
+        m_collapsed.remove(bottom);
+        bottom->show();
+        bottom->raise();
+        output->setCurrentWidget(test);
+    };
+    const auto live = [this, test] { m_tabs->setLive(test->mission()); };
+    connect(m_test, &GameTest::changed, this, live);
+    connect(m_tabs, &FileTabs::indexChanged, this, live);
+    connect(m_tabs, &FileTabs::nodeMenu, this, [this](QMenu *menu, ElementRef ref) {
+        const auto kind = m_tabs->index().files.value(ref.path).kind;
+        if (kind != ResourceKind::Mission && kind != ResourceKind::Extension) return;
+        menu->addAction(kind == ResourceKind::Mission ? tr("从这里开始测试…") : tr("从头测试…"), this,
+                        [this, path = kind == ResourceKind::Mission ? ref.path : QString()] { testInGame(path); })->setObjectName("testInGame");
+    });
 
     auto find = [this, output, search, bottom](bool current) {
         m_collapsed.remove(bottom);
@@ -602,6 +622,7 @@ MainWindow::MainWindow(QSettings &workspace, QWidget *parent)
     command(tr("格式化 XML"), "formatXml", "Shift+Alt+F", [this] {
         if (const auto error = m_tabs->formatCurrent(); !error.isEmpty()) statusBar()->showMessage(error, 6000);
     });
+    command(tr("在游戏中从头测试…"), "testFromStart", "Ctrl+Shift+F5", [this] { testInGame({}); });
     command(tr("下一处"), "findNext", "F3", [search] { search->step(1); });
     command(tr("上一处"), "findPrevious", "Shift+F3", [search] { search->step(-1); });
 
@@ -1237,10 +1258,27 @@ void MainWindow::dropEvent(QDropEvent *event)
     }
 }
 
+void MainWindow::testInGame(const QString &target)
+{
+    if (m_projectFile.isEmpty()) return;
+    GameTestDialog dialog(m_tabs,m_test,target,this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    // 游戏读取磁盘上的文件，先保存全部改动。
+    emit m_tabs->flushRequested();
+    if (!m_tabs->dirtyPaths().isEmpty() && !m_tabs->saveAll()) {
+        statusBar()->showMessage(tr("有文件没有保存，已取消启动游戏。"),6000);
+        return;
+    }
+    m_showTest();
+    m_test->start(dialog.route(),m_tabs->projectRoot());
+}
+
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     if (!m_tabs->confirmExit() || (m_terminal->busy() &&
-            QMessageBox::question(this, tr("结束终端"), tr("终端中还有程序在运行，会一并结束。继续？")) != QMessageBox::Yes)) {
+            QMessageBox::question(this, tr("结束终端"), tr("终端中还有程序在运行，会一并结束。继续？")) != QMessageBox::Yes) ||
+        (m_test->running() &&
+            QMessageBox::question(this, tr("结束测试"), tr("从 HEFW 启动的游戏还在运行，会一并关闭。继续？")) != QMessageBox::Yes)) {
         event->ignore();
         return;
     }

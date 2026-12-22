@@ -61,6 +61,9 @@
 #include "terminal/Screen.h"
 #include "ui/TerminalPanel.h"
 #include "ui/DeleteDialog.h"
+#include "gametest/GameTest.h"
+#include "ui/GameTestDialog.h"
+#include "ui/GameTestPanel.h"
 #include <QClipboard>
 #include "xml/XmlFormat.h"
 #include "ui/Language.h"
@@ -73,6 +76,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QSignalSpy>
+#include <QThread>
 
 class WindowTest : public QObject
 {
@@ -2027,11 +2031,344 @@ private slots:
         QVERIFY(!s.shown.contains("b") && s.console.isEmpty());
         QVERIFY(s.clues.isEmpty() && s.processes.isEmpty());
         host->command("connect a");
-        host->setSpeed(8);
         host->command("MemView.exe");
-        QTRY_VERIFY(!host->playing());
+        QTRY_VERIFY_WITH_TIMEOUT(!host->playing(),10000);
         QVERIFY(s.shown.contains("c"));
         QCOMPARE(s.now,4.);
+    }
+
+    // 路线由模拟推算，步骤的含义与 GameTestPlugin.cs 一致。
+    void gameTestRoute()
+    {
+        using namespace hefw;
+        QTemporaryDir dir;
+        auto put = [&](QString path,QByteArray bytes) {
+            QFile f(dir.filePath(path));
+            QVERIFY(QDir().mkpath(QFileInfo(f).absolutePath()));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+        };
+        auto mission = [&](const char *name,QByteArray goals,QByteArray next,QByteArray extra = {}) {
+            put(QString("Missions/%1.xml").arg(name),"<mission id='m'><goals>"+goals+"</goals>"+extra+"<nextMission>"+next+"</nextMission>"
+                "<email><sender>K</sender><subject>S</subject><body>B</body></email></mission>");
+        };
+        put("ExtensionInfo.xml","<HacknetExtension><Name>T</Name><StartingVisibleNodes>Relay</StartingVisibleNodes><StartingMission>Missions/A.xml</StartingMission>"
+            "<StartingActions>Actions/Boot.xml</StartingActions></HacknetExtension>");
+        put("Nodes/relay.xml","<Computer id='Relay' name='R'/>");
+        put("Nodes/vault.xml","<Computer id='vault' name='V'/>");
+        put("Nodes/irc.xml","<Computer id='irc' name='I'><IRCDaemon name='C'/></Computer>");
+        put("Nodes/dhs.xml","<Computer id='dhs' name='D'><DHSDaemon groupName='G'/></Computer>");
+        // A 到 B：B 需要 Flag，来自连接 vault。
+        mission("A","<goal type='getadmin' target='relay'/>","Missions/B.xml");
+        mission("B","<goal type='hasflag' target='open'/><goal type='hasflag' target='ghost'/>","Missions/C.xml","<branchMissions><branch>Missions/Side.xml</branch></branchMissions>");
+        // C 结束后没有后续任务，由延迟动作载入 D。
+        mission("C","","NONE","<missionEnd>loadConditionalActions:Actions/Late.xml</missionEnd>");
+        mission("D","","NONE","<missionEnd>loadConditionalActions:Actions/Board.xml</missionEnd>");
+        mission("Side","<goal type='getadmin' target='vault'/>","Missions/SideNext.xml");
+        mission("SideNext","","NONE","<branchMissions><branch>Missions/Deep.xml</branch></branchMissions>");
+        mission("Deep","","NONE");
+        mission("Job","","NONE","<missionEnd>loadConditionalActions:Actions/AfterJob.xml</missionEnd>");
+        mission("Last","<goal type='delay' time='5'/>","NONE");
+        mission("Alone","","NONE");
+        put("Missions/Auto.xml","<mission id='m' activeCheck='true'><goals/><nextMission>Missions/Last.xml</nextMission></mission>");
+        put("Actions/Boot.xml","<ConditionalActions><OnConnect target='vault'><RunFunction FunctionName='addFlags:open'/></OnConnect></ConditionalActions>");
+        put("Actions/Late.xml","<ConditionalActions><Instantly><LoadMission MissionName='Missions/D.xml' Delay='30' DelayHost='irc'/></Instantly></ConditionalActions>");
+        put("Actions/Board.xml","<ConditionalActions><Instantly><AddMissionToHubServer MissionFilepath='Missions/Job.xml' TargetComp='dhs'/></Instantly></ConditionalActions>");
+        put("Actions/AfterJob.xml","<ConditionalActions><OnDisconnect target='irc'><LoadMission MissionName='Missions/Auto.xml'/></OnDisconnect></ConditionalActions>");
+        const auto index = VanillaAdapter::scan(dir.path(),{},{},true);
+        auto text = [](const Route &r) {
+            QStringList out;
+            for (const auto &s : r.steps) out << QStringList{s.kind + (s.admin ? "+" : ""),QFileInfo(s.mission).baseName(),s.node,QFileInfo(s.branch).baseName(),
+                QFileInfo(s.contract).baseName(),s.flag,QFileInfo(s.until).baseName()}.join(' ').simplified();
+            return out;
+        };
+        auto find = [&](const char *name) { return Route::find(index,QString("Missions/%1.xml").arg(name)); };
+        // 起始任务不需要跳转。
+        for (const auto &r : {Route::find(index,{}),find("A")}) {
+            QVERIFY(r.found && !r.jump() && r.missions.isEmpty());
+            QCOMPARE(r.arrive,"Missions/A.xml");
+        }
+        auto r = find("B");
+        QVERIFY(r.found && r.jump());
+        // 节点 ID 使用文件中的写法，游戏区分大小写。
+        QCOMPARE(text(r),QStringList({"visit+ A Relay","delays","solve A","finish A"}));
+        QCOMPARE(r.missions,QStringList({"Missions/A.xml"}));
+        r = find("C");
+        QCOMPARE(text(r).mid(4),QStringList({"visit B vault","delays","delays","flag B ghost","solve B","finish B"}));
+        QCOMPARE(r.assumed,QStringList({"ghost"}));
+        QCOMPARE(r.missions,QStringList({"Missions/A.xml","Missions/B.xml"}));
+        // 延迟动作载入的任务，等到它出现为止。
+        r = find("D");
+        QVERIFY(r.found);
+        QCOMPARE(text(r).last(),"delays D");
+        QCOMPARE(r.missions.size(),3);
+        // 分支任务停在提供分支的任务。
+        r = find("Side");
+        QCOMPARE(r.arrive,"Missions/B.xml");
+        QCOMPARE(r.missions,QStringList({"Missions/A.xml"}));
+        r = find("SideNext");
+        QCOMPARE(text(r).last(),"finish B Side");
+        QCOMPARE(r.missions,QStringList({"Missions/A.xml","Missions/Side.xml"}));
+        // 旧版 Pathfinder 在回信完成分支后清空后续任务的分支，因此走不到。
+        r = find("Deep");
+        QVERIFY(r.found);
+        QCOMPARE(r.arrive,"Missions/SideNext.xml");
+        QVERIFY(!Route::find(index,"Missions/Deep.xml",nullptr,true).found);
+        // DHS 合约，以及完成合约后由断开连接载入的任务。
+        r = find("Job");
+        QCOMPARE(r.steps.last().kind,"accept");
+        QCOMPARE(text(r).last(),"accept dhs Job");
+        r = find("Last");
+        QVERIFY(r.found);
+        QCOMPARE(text(r).last(),"visit irc");
+        QVERIFY(text(r).contains("submit Job dhs"));
+        QCOMPARE(r.arrive,"Missions/Last.xml");
+        r = find("Auto");
+        QVERIFY(r.found && r.passing);
+        QCOMPARE(r.arrive,"Missions/Last.xml");
+        // 剧情中没有引用的任务直接载入。
+        r = find("Alone");
+        QVERIFY(!r.found && r.jump());
+        QCOMPARE(text(r),QStringList({"load A Alone"}));
+        const auto plan = r.plan("x","/p","/s");
+        QCOMPARE(plan["target"].toString(),"Missions/Alone.xml");
+        QVERIFY(plan["jump"].toBool());
+        QCOMPARE(plan["steps"].toArray().at(0).toObject()["contract"].toString(),"Missions/Alone.xml");
+    }
+
+    // 计时目标和自动完成的任务随延迟动作一起推进。
+    void gameTestTimedRoute()
+    {
+        using namespace hefw;
+        QTemporaryDir dir;
+        auto put = [&](QString path,QByteArray bytes) {
+            QFile f(dir.filePath(path));
+            QVERIFY(QDir().mkpath(QFileInfo(f).absolutePath()));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+        };
+        put("ExtensionInfo.xml","<HacknetExtension><Name>T</Name><StartingMission>Missions/Intro.xml</StartingMission><StartingActions>Actions/Boot.xml</StartingActions></HacknetExtension>");
+        put("Nodes/irc.xml","<Computer id='irc' name='I'><IRCDaemon name='C'/></Computer>");
+        put("Nodes/dhs.xml","<Computer id='dhs' name='D'><DHSDaemon groupName='G'/></Computer>");
+        put("Missions/Intro.xml","<mission id='m'><goals><goal type='getstring' target='x'/></goals><missionEnd>loadConditionalActions:Actions/End.xml</missionEnd><nextMission>NONE</nextMission></mission>");
+        put("Actions/End.xml","<ConditionalActions><Instantly><RunFunction FunctionName='addFlags:one'/></Instantly></ConditionalActions>");
+        put("Actions/Boot.xml","<ConditionalActions><HasFlags requiredFlags='one'><AddIRCMessage Author='K' TargetComp='irc' Delay='1'>a</AddIRCMessage>"
+            "<AddIRCMessage Author='K' TargetComp='irc' Delay='5'>b</AddIRCMessage><LoadMission MissionName='Missions/Contract.xml'/>"
+            "<AddMissionToHubServer MissionFilepath='Missions/Heist.xml' TargetComp='dhs'/></HasFlags></ConditionalActions>");
+        put("Missions/Contract.xml","<mission id='c' activeCheck='true'><goals><goal type='delay' time='1'/></goals><nextMission>NONE</nextMission></mission>");
+        // 自动检查的 DHS 合约由游戏直接结束，不必回频道提交。
+        put("Missions/Heist.xml","<mission id='h' activeCheck='true'><goals><goal type='hasflag' target='keys'/></goals><nextMission>Missions/Race.xml</nextMission>"
+            "<posting title='Heist'>P</posting></mission>");
+        // 限时动作会换掉任务，应当赶在它之前完成。
+        put("Missions/Race.xml","<mission id='r'><goals><goal type='getstring' target='y'/></goals><missionStart>loadConditionalActions:Actions/Timer.xml</missionStart>"
+            "<nextMission>Missions/Won.xml</nextMission></mission>");
+        put("Actions/Timer.xml","<ConditionalActions><Instantly><LoadMission MissionName='Missions/Lost.xml' Delay='60' DelayHost='irc'/></Instantly></ConditionalActions>");
+        put("Missions/Won.xml","<mission id='w'><goals/><nextMission>NONE</nextMission></mission>");
+        put("Missions/Lost.xml","<mission id='l'><goals/><nextMission>NONE</nextMission></mission>");
+        const auto index = VanillaAdapter::scan(dir.path(),{},{},true);
+
+        Simulation sim;
+        sim.reset(index);
+        sim.finish();
+        QCOMPARE(sim.mission,"Missions/Contract.xml");
+        const int count = sim.missionsDone;
+        while (sim.scheduled() && !sim.mission.isEmpty()) sim.advance();
+        QVERIFY(sim.mission.isEmpty());
+        QCOMPARE(sim.missionsDone,count+1);
+        QVERIFY(sim.accept("dhs",0).isEmpty());
+        QCOMPARE(sim.contractHost,"dhs");
+        sim.changeFlags("keys",true);
+        while (sim.mission == "Missions/Heist.xml" && sim.scheduled()) sim.advance();
+        sim.advanceTo(sim.now);
+        QCOMPARE(sim.mission,"Missions/Race.xml");
+        QVERIFY(sim.contractHost.isEmpty());
+
+        auto find = [&](const char *name) { return Route::find(index,QString("Missions/%1.xml").arg(name)); };
+        auto r = find("Contract");
+        QVERIFY(r.found && !r.passing);
+        QCOMPARE(r.arrive,"Missions/Contract.xml");
+        r = find("Heist");
+        QVERIFY(r.found);
+        QCOMPARE(r.missions,QStringList({"Missions/Intro.xml","Missions/Contract.xml"}));
+        QCOMPARE(r.steps.last().kind,"accept");
+        // 合约要在上一项任务自行完成之后接取。
+        const auto ends = std::find_if(r.steps.cbegin(),r.steps.cend(),[](const auto &s) { return s.ends; });
+        QVERIFY(ends != r.steps.cend());
+        QCOMPARE(ends->kind,"delays");
+        QCOMPARE(ends->mission,"Missions/Contract.xml");
+        QVERIFY(ends->until.isEmpty());
+        QVERIFY(r.steps.last().mission.isEmpty());
+        const auto steps = r.plan("x","/p","/s")["steps"].toArray();
+        QVERIFY(steps.at(int(ends - r.steps.cbegin())).toObject()["ends"].toBool());
+        r = find("Won");
+        QVERIFY(r.found);
+        QCOMPARE(r.arrive,"Missions/Won.xml");
+        QVERIFY(!r.missions.contains("Missions/Lost.xml"));
+        QVERIFY(std::none_of(r.steps.cbegin(),r.steps.cend(),[](const auto &s) { return s.kind == "submit"; }));
+        r = find("Lost");
+        QVERIFY(r.found);
+        QCOMPARE(r.arrive,"Missions/Lost.xml");
+        QCOMPARE(r.steps.last().until,"Missions/Lost.xml");
+        QVERIFY(!r.steps.last().ends);
+    }
+
+    void gameTest()
+    {
+        using namespace hefw;
+        QTemporaryDir dir, steam;
+        const auto project = Project::create(dir.path());
+        auto put = [&](const QTemporaryDir &at,QString path,QByteArray bytes) {
+            QFile f(at.filePath(path));
+            QVERIFY(QDir().mkpath(QFileInfo(f).absolutePath()));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+        };
+        put(dir,"ExtensionInfo.xml","<HacknetExtension><Name>T</Name><StartingVisibleNodes>relay</StartingVisibleNodes><StartingMission>Missions/A.xml</StartingMission>"
+            "<Faction>Factions/F.xml</Faction></HacknetExtension>");
+        put(dir,"Nodes/relay.xml","<Computer id='relay' name='Relay'/>");
+        put(dir,"Factions/F.xml","<CustomFaction id='f' name='F' playerVal='0'/>");
+        for (const auto &[name,next] : {std::pair{"A","Missions/B.xml"},{"B","Missions/C.xml"},{"C","NONE"}})
+            put(dir,QString("Missions/%1.xml").arg(name),QByteArray("<mission id='m'><goals><goal type='getadmin' target='relay'/></goals><nextMission>")+next+
+                "</nextMission><email><sender>K</sender><subject>"+name+"</subject><body>B</body></email></mission>");
+        QSettings settings(dir.filePath("ui.ini"),QSettings::IniFormat);
+        const QString mark = "BepInEx.Hacknet";
+        const QByteArray patched = "MZ" + QByteArray(reinterpret_cast<const char *>(mark.utf16()),mark.size()*2);
+
+        // 选择程序时说明不能使用的原因。
+        put(steam,"Hacknet.exe","MZ");
+        QVERIFY(GameTest::check({}).contains("还没有选择"));
+        QVERIFY(GameTest::check(steam.filePath("none.exe")).contains("找不到"));
+        QVERIFY(GameTest::check(steam.filePath("Hacknet.exe")).contains("BepInEx/core/0Harmony.dll"));
+        for (const auto *name : {"FNA.dll","BepInEx/core/0Harmony.dll","BepInEx/core/BepInEx.Core.dll","BepInEx/core/BepInEx.Hacknet.dll","HacknetPathfinder.exe"}) put(steam,name,"MZ");
+        QVERIFY(GameTest::check(steam.filePath("Hacknet.exe")).contains("原版"));
+        QVERIFY(GameTest::check(steam.filePath("HacknetPathfinder.exe")).isEmpty());
+        put(steam,"Hacknet.exe",patched);
+        QVERIFY(GameTest::check(steam.filePath("Hacknet.exe")).isEmpty());
+        QVERIFY(!GameTest::clearsBranches({}));
+        put(steam,"BepInEx/plugins/PathfinderAPI.dll","MZ");
+        QVERIFY(GameTest::clearsBranches(steam.filePath("Hacknet.exe")));
+        put(steam,"BepInEx/plugins/PathfinderAPI.dll","MZ KeepBranchesOnMailMissionCompletion");
+        QVERIFY(!GameTest::clearsBranches(steam.filePath("Hacknet.exe")));
+        QCOMPARE(GameTest::libraries("\"libraryfolders\"{\"0\"{\"path\"\t\t\"D:\\\\Steam 库\" \"label\" \"\"} \"1\"{ \"path\" \"E:\\\\G\" }}"),
+                 QStringList({QDir::fromNativeSeparators("D:\\Steam 库"),QDir::fromNativeSeparators("E:\\G")}));
+
+        MainWindow window(settings);
+        window.resize(1500,900);
+        window.show();
+        window.openProject(project.file);
+        auto *tabs = window.findChild<FileTabs *>();
+        QTRY_VERIFY(tabs->index().files.contains("Missions/C.xml"));
+        auto *map = tabs->visibleMap();
+        QTRY_VERIFY(map && map->containsSection("Missions/C.xml"));
+        auto *test = window.findChild<GameTest *>();
+        auto *panel = window.findChild<GameTestPanel *>();
+        QVERIFY(test && panel);
+        auto label = [&](const char *name) { return panel->findChild<QLabel *>(name)->text(); };
+        QVERIFY(!panel->findChild<QToolButton *>("gameTestStop")->isEnabled());
+
+        // 流程图右键任务打开确认框，没有可用的游戏时不能启动。
+        auto menu = [&](const QString &path) {
+            QMenu m;
+            emit map->nodeMenu(&m,{path,0});
+            auto *action = m.findChild<QAction *>("testInGame");
+            if (action) action->trigger();
+            return action != nullptr;
+        };
+        bool seen = false;
+        auto dialog = [&](bool launch, auto check) {
+            seen = false;
+            QTimer::singleShot(0,&window,[&,launch,check] {
+                auto *d = window.findChild<GameTestDialog *>();
+                QVERIFY(d);
+                auto *start = d->findChild<QPushButton *>("gameTestStart");
+                QTRY_VERIFY(!d->findChild<QLabel *>("gameTestSummary")->text().contains("正在"));
+                check(d,start);
+                seen = true;
+                if (launch && start->isEnabled()) start->click();
+                else d->reject();
+            });
+        };
+        QVERIFY(!menu("Nodes/relay.xml"));
+        // 使用不可用的测试路径，避免自动检测到本机已安装的游戏。
+        const auto unavailable = steam.filePath("none.exe");
+        test->setProgram(unavailable);
+        dialog(false,[&](GameTestDialog *d,QPushButton *start) {
+            QVERIFY(!start->isEnabled());
+            QCOMPARE(d->findChild<QListWidget *>("gameTestMissions")->count(),1);
+            QVERIFY(d->findChild<QLabel *>("gameTestCheck")->text().contains("找不到"));
+            if (qEnvironmentVariableIsSet("HEFW_SCREENSHOT")) {
+                test->setProgram(steam.filePath("HacknetPathfinder.exe"));
+                QTest::qWait(50);
+                d->grab().save("gametest-dialog.png");
+                test->setProgram(unavailable);
+            }
+        });
+        QVERIFY(menu("Missions/B.xml"));
+        QVERIFY(seen);
+        QCOMPARE(test->state().phase,GameTest::Idle);
+
+        // 选好之后可以启动。这里的游戏文件是空壳，插件无法编译，应当说明原因。
+        test->setProgram(steam.filePath("HacknetPathfinder.exe"));
+        QCOMPARE(settings.value("gameTest/program").toString(),steam.filePath("HacknetPathfinder.exe"));
+        dialog(true,[&](GameTestDialog *,QPushButton *start) { QVERIFY(start->isEnabled()); });
+        QVERIFY(menu("Missions/B.xml"));
+        QVERIFY(seen);
+        QVERIFY(panel->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(test->state().phase,GameTest::Failed,30000);
+        QVERIFY(!label("gameTestProblem").isEmpty());
+        QVERIFY(!test->running());
+
+        // 以下用测试程序自身代替游戏，按插件的格式写状态。
+        const auto route = Route::find(tabs->index(),"Missions/B.xml");
+        QVERIFY(route.found && route.jump());
+        const auto fake = QCoreApplication::applicationFilePath();
+        auto play = [&](const char *mode) {
+            qputenv("HEFW_FAKE_GAME",mode);
+            test->launch(fake,{},route,dir.path());
+            qunsetenv("HEFW_FAKE_GAME");
+        };
+        map->scene()->clearSelection();
+        const auto before = map->mapToScene(QPoint());
+        play("play");
+        QVERIFY(test->running());
+        QTRY_COMPARE_WITH_TIMEOUT(test->state().phase,GameTest::Ready,10000);
+        QCOMPARE(test->state().mission,"Missions/B.xml");
+        // 标出当前任务，但不改变选中内容和视图位置。
+        QCOMPARE(map->live(),"Missions/B.xml");
+        QVERIFY(map->marked());
+        QVERIFY(map->scene()->selectedItems().isEmpty());
+        QCOMPARE(map->mapToScene(QPoint()),before);
+        auto *tree = panel->findChild<QTreeWidget *>("gameTestState");
+        QStringList groups;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) groups << tree->topLevelItem(i)->text(0);
+        QCOMPARE(groups,QStringList({"需要留意 (1)","跳转时没有执行的动作 (1)","Flag (2)","阵营 (1)","可见节点 (1)"}));
+        if (qEnvironmentVariableIsSet("HEFW_SCREENSHOT")) {
+            QTest::qWait(100);
+            window.grab().save("gametest.png");
+            map->zoom(20);
+            QTest::qWait(100);
+            window.grab().save("gametest-far.png");
+            map->zoom(100);
+        }
+        // 重建画布后标记仍在，大小写与磁盘不同的路径也能对应。
+        map->repaint();
+        QVERIFY(map->marked());
+        QTRY_COMPARE_WITH_TIMEOUT(map->live(),"Missions/C.xml",10000);
+        QVERIFY(label("gameTestStatus").contains("missions/c.xml"));
+        QVERIFY(label("gameTestProblem").contains("与推算不同"));
+        QVERIFY(panel->findChild<QToolButton *>("gameTestLocate")->isEnabled());
+        panel->findChild<QToolButton *>("gameTestStop")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(test->state().phase,GameTest::Ended,10000);
+        QVERIFY(map->live().isEmpty() && !map->marked());
+        // 意外退出，以及插件没有运行。
+        play("crash");
+        QTRY_COMPARE_WITH_TIMEOUT(test->state().phase,GameTest::Failed,10000);
+        QVERIFY(label("gameTestProblem").contains("代码 3"));
+        play("silent");
+        QTRY_COMPARE_WITH_TIMEOUT(test->state().phase,GameTest::Failed,10000);
+        QVERIFY(label("gameTestProblem").contains("插件没有运行"));
+        // 换成别的项目后不再标记。
+        play("play");
+        QTRY_COMPARE_WITH_TIMEOUT(map->live(),"Missions/B.xml",10000);
+        test->stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!test->running(),10000);
     }
 
     void gamePreview()
@@ -2091,7 +2428,6 @@ private slots:
         QCOMPARE(sim.pending.size(),1);
         QCOMPARE(sim.board["dhs"].size(),1);
         // 播放时按实际时间推进。
-        page->findChild<QComboBox *>("gameSpeed")->setCurrentIndex(4);
         click("gamePlay");
         QTRY_COMPARE(sim.lines["irc"].size(),2);
         QCOMPARE(sim.lines["irc"].last().time,2.);
@@ -4540,5 +4876,45 @@ private slots:
     }
 };
 
-QTEST_MAIN(WindowTest)
+// 代替真实游戏，按 GameTestPlugin.cs 的格式读取计划并写出状态。
+static int fakeGame(const QByteArray &mode)
+{
+    if (mode == "silent") return 0;
+    QFile file(qEnvironmentVariable("HEFW_GAME_TEST"));
+    if (!file.open(QIODevice::ReadOnly)) return 9;
+    const auto plan = QJsonDocument::fromJson(file.readAll()).object();
+    auto write = [&](QJsonObject data) {
+        data["id"] = plan["id"];
+        data["steps"] = plan["steps"].toArray().size();
+        QSaveFile out(plan["state"].toString());
+        if (out.open(QIODevice::WriteOnly)) out.write(QJsonDocument(data).toJson());
+        out.commit();
+    };
+    write({{"phase","starting"}});
+    QThread::msleep(200);
+    if (mode == "crash") return 3;
+    write({{"phase","jumping"},{"step",1}});
+    QThread::msleep(400);
+    QJsonObject data{{"phase","ready"},{"mission",plan["target"]},{"flags",QJsonArray{"one","two"}},{"faction","f"},
+        {"factions",QJsonArray{QJsonObject{{"id","f"},{"name","F"},{"value",2}}}},
+        {"nodes",QJsonArray{QJsonObject{{"id","relay"},{"name","Relay"},{"ip","1.2.3.4"},{"admin",true}}}},
+        {"skipped",QJsonArray{QJsonObject{{"action","CrashComputer"},{"target","playerComp"}}}},
+        {"notes",QJsonArray{QJsonObject{{"code","missingNode"},{"target","gone"}}}}};
+    write(data);
+    QThread::msleep(3000);
+    data["mission"] = "missions/c.xml";
+    data["error"] = QJsonObject{{"code","deviated"},{"expected","Missions/B.xml"},{"actual","Missions/C.xml"}};
+    write(data);
+    QThread::sleep(60);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (const auto mode = qgetenv("HEFW_FAKE_GAME"); !mode.isEmpty()) return fakeGame(mode);
+    QTEST_SET_MAIN_SOURCE_PATH
+    QApplication app(argc,argv);
+    WindowTest test;
+    return QTest::qExec(&test,argc,argv);
+}
 #include "WindowTest.moc"

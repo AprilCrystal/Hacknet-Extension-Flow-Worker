@@ -1,0 +1,35 @@
+#pragma once
+#include "game/VanillaAdapter.h"
+#include "layout/FlowLayout.h"
+#include <QFutureWatcher>
+#include <QTimer>
+#include <QTreeWidget>
+
+namespace hefw {
+class FileTabs;
+
+class GamePanel final : public QTreeWidget
+{
+    Q_OBJECT
+public:
+    explicit GamePanel(FileTabs *tabs);
+signals:
+    void flowReady(const FlowLayout &flow);
+
+private:
+    void request();
+    void scan();
+    void render();
+    FileTabs *m_tabs;
+    QString m_root;
+    QString m_current;
+    GameIndex m_index;
+    QTimer m_delay;
+    struct Result { GameIndex index; FlowLayout flow; GameIndex valid; };
+    GameIndex m_valid;
+    QFutureWatcher<Result> m_job;
+    quint64 m_revision = 0;
+    quint64 m_started = 0;
+    bool m_busy = false;
+};
+}

@@ -1,0 +1,13 @@
+/build/
+/CMakeUserPresets.json
+/.cache/
+/HEFW-*-Windows-x64.zip
+
+# WindowTest screenshots
+/diagnostic.png
+/files.png
+/map.png
+/project.png
+/tab-menu.png
+/window.png
+/m8.png

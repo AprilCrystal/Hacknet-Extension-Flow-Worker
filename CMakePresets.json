@@ -1,0 +1,21 @@
+{
+    "version": 6,
+    "configurePresets": [{
+        "name": "ucrt64",
+        "generator": "Ninja",
+        "binaryDir": "${sourceDir}/build/${presetName}",
+        "environment": { "PATH": "$env{UCRT64_ROOT}/bin;$penv{PATH}" },
+        "cacheVariables": {
+            "CMAKE_BUILD_TYPE": "Debug",
+            "CMAKE_PREFIX_PATH": "$env{UCRT64_ROOT}",
+            "CMAKE_CXX_COMPILER": "$env{UCRT64_ROOT}/bin/g++.exe",
+            "CMAKE_EXPORT_COMPILE_COMMANDS": true
+        }
+    }],
+    "buildPresets": [{ "name": "ucrt64", "configurePreset": "ucrt64" }],
+    "testPresets": [{
+        "name": "ucrt64",
+        "configurePreset": "ucrt64",
+        "output": { "outputOnFailure": true }
+    }]
+}

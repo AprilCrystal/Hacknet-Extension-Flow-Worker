@@ -70,6 +70,34 @@ public:
 class Prompt final : public QLineEdit
 {
 public:
+    SimulationHost *source = nullptr;
+    QStringList candidates;
+    int selected = 0;
+    bool event(QEvent *e) override
+    {
+        if (e->type() == QEvent::KeyPress) {
+            auto *key = static_cast<QKeyEvent *>(e);
+            if ((key->key()==Qt::Key_Tab || key->key()==Qt::Key_Backtab)
+                && !(key->modifiers() & ~Qt::ShiftModifier) && source && !text().isEmpty()
+                && cursorPosition()==text().size() && !hasSelectedText()) {
+                const bool back = key->key()==Qt::Key_Backtab || key->modifiers().testFlag(Qt::ShiftModifier);
+                if (candidates.isEmpty() || candidates.at(selected)!=text()) {
+                    candidates = source->sim.completions(text());
+                    selected = back ? candidates.size()-1 : 0;
+                } else {
+                    selected = (selected + (back ? -1 : 1) + candidates.size()) % candidates.size();
+                }
+                if (!candidates.isEmpty()) {
+                    setText(candidates.at(selected));
+                    return true;
+                }
+            } else if (key->key()!=Qt::Key_Shift) {
+                candidates.clear();
+            }
+        }
+        return QLineEdit::event(e);
+    }
+
     QStringList history;
     int cursor = 0;
     void keyPressEvent(QKeyEvent *event) override
@@ -211,6 +239,7 @@ SystemPanel::SystemPanel(FileTabs *tabs, SimulationHost *session) : host(session
     split->addWidget(output);
     split->setSizes({260,160});
     auto *prompt = new Prompt;
+    prompt->source = host;
     input = prompt;
     input->setObjectName("nodeCommand");
     input->setFont(mono);

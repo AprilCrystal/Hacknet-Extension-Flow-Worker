@@ -1,3 +1,38 @@
+# HEFW 交接给 Claude · 节点模拟与 HNPF 联调
+
+先看本节。文末 M10 记录保留作历史参考，分支、任务顺序和验证状态以本节为准。
+
+## 换机与分支
+
+- `main` 固定到 `e0f424e`，含 MissionHub R2、scan 和虚拟文件正文。不要将实验版合并回去。
+- `codex/node-simulator` 是继续开发的分支。`388b67b` 加入 daemon、计时 EXE、RAM 和线索发现。本次再加终端 Tab / Shift+Tab 及测试。
+- `Transefer` 拼写按原请求保留，继承模拟分支并锁定两个 Git 子模块。请用 Git 递归克隆，GitHub 下载 ZIP 不含子模块内容。需要对应仓库读取权限。构建缓存、旧便携包、游戏安装和本地测试样本不随库分发。
+
+```powershell
+git clone --branch Transefer --recurse-submodules https://github.com/AprilCrystal/Hacknet-Extension-Flow-Worker.git HEFW-transfer
+Set-Location HEFW-transfer
+git submodule status
+git worktree add -b codex/node-simulator ../HEFW-dev origin/codex/node-simulator
+```
+
+在 HEFW-dev 修改代码，保留 HEFW-transfer/references 用于查阅。本机已有两个独立克隆在 `build/references`，清理 build 前留意。构建安装步骤见下方历史手册。本机使用 UCRT64、Qt 6、Ninja，已有缓存时运行 `cmake --build build/portable --parallel 8` 和 `ctest --test-dir build/portable --output-on-failure`。可选环境变量 `HEFW_OVERLAPPING_SAMPLE` 和 `HEFW_TEST_VIDEO` 分别指向本地扩展目录和视频。
+
+## 已实现与边界
+
+`src/preview/VirtualSystem.cpp` 的 command、launch、completions 共用虚拟节点数据。`SystemPanel.cpp` 的 Prompt 在行尾接收 Tab，重复按可轮选，Shift+Tab 反向。支持命令、可见 ID/IP、PID、虚拟目录和含空格文件名、内置及 Mod 程序名。空输入保留焦点导航。`tests/WindowTest.cpp` 的 nodeSystem 覆盖代表场景。`SimulationHost` 管理本地重放，禁止把重放直接发给真游戏。
+
+**仍待实现**　现在的 EXE 是 C++ 模拟，不能显示真实 Mod 的自定义 UI。尚未启动 HNPF、安装插件、联调暂停和热替换，也未实现真游戏驱动的流程图高亮。用户希望在子窗口操作真实 HNPF，暂停后改资源，再看到当前任务位置。
+
+## 推荐实施顺序
+
+1. 保留本地模拟模式。先做可选 Qt 停靠面板，用户选择本机 HNPF 和测试扩展副本，QProcess 启动独立进程，按 PID 绑定实例。先用 Bridge Host 的 stdio JSON-RPC 和 `hnpb_ui capture` 显示单帧 PNG，验证 EXE 界面与交互。capture 会额外 Draw，不能当作无副作用的连续视频。需要原生嵌入时再测 HWND、DPI、焦点和退出恢复。只关闭本工具启动的进程。
+2. 阅读 [Bridge 工具契约](https://github.com/AprilCrystal/HacknetPathfinderBridge/blob/db52e9ad5b38805d595b277f837ab2d271aaec16/docs/tools.md) 和 [Freezer](https://github.com/AprilCrystal/HacknetPathfinderBridge/tree/db52e9ad5b38805d595b277f837ab2d271aaec16/AuxiliaryMods/Freezer)。先 instances，再 state，首次只观察须显式 pause=false。按 sessionEpoch 控制 pause、advance、resume，分别记录 Update 和 Draw 预算。检查 structuredContent.ok。换存档、重连后清空旧 epoch、UI revision、选中位置及队列。
+3. 首先验证暂停时的心跳和替换回执。Freezer 在 Game1.Update 的 Harmony Prefix 决定是否跳过原更新，[HotReplace 服务端](https://github.com/fengxu-30338/HacknetHotReplace/blob/bc7464c04890482cf66a31d9f56bde39481cdef5/Server/HotReplaceServer.cs) 用 Postfix 处理队列。仅凭源码无法保证两插件共存时的行为。用单实例测试本地 UDP、注册表端口与心跳，按 MsgGuid 匹配 XML 回执。多实例无法确认目标时禁用写入。按服务端 handlers 列出可替换资源，先备份副本、校验、暂停、发一次、读回确认，超时保持暂停并提示核查，避免重复副作用。别默认支持任意 DLL 热卸载。
+4. 取 Bridge 状态核实是否提供当前任务源路径。缺字段时在插件补充任务切换、Action 触发和阶段事件，携带会话、递增序号、相对路径及元素标识。用 HEFW 源码索引映射到 UUID，在 `src/canvas/MapView.cpp` 画独立高亮层，保留用户选择。MissionHub 多分支同名时按路径及父调用消歧，不能确定则展示候选。重载、断线清除旧标记。
+5. 验收覆盖原版、PF、自定义带 UI 的 EXE、暂停下单步、失败恢复、切换存档与同名任务。无游戏环境时用模拟桥接响应测试过期回执及断线，仍需真机验收。
+
+---
+
 # HEFW 开发交接手册 · M10
 
 项目全名为 Hacknet Extension Flow Worker。面向 Hacknet 扩展作者，在 Windows x64 上用流程图、调用表、源码和预览编辑原版及 Pathfinder 扩展。本文面向换机继续开发的维护者和接手的 Codex 会话。

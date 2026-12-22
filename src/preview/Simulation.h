@@ -24,6 +24,7 @@ public:
     int filesRevision = 0;
     QString currentNode() const { return connected.isEmpty() ? QStringLiteral("playercomp") : connected; }
     QStringList ports(const QString &id) const;
+    QStringList completions(QString line) const;
     void command(QString line);
     void scan();
     struct Process {

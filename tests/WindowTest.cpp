@@ -1956,7 +1956,16 @@ private slots:
         QVERIFY(!text->toPlainText().contains("hidden"));
         select("note 1.txt");
         QCOMPARE(text->toPlainText(),"Hello & <tag> 10.0.0.2");
+        auto complete = [&](QString line) {
+            input->setText(line);
+            QTest::keyClick(input,Qt::Key_Tab);
+            return input->text();
+        };
+        QCOMPARE(complete("sca"),"scan");
+        QCOMPARE(complete("run MemV"),"run MemView.exe");
+        QCOMPARE(complete("cd /ho"),"cd /home/");
         enter("cd /home/inbox");
+        QCOMPARE(complete("cat no"),"cat note 1.txt");
         enter("cat note 1.txt");
         QCOMPARE(s.console.last(),text->toPlainText());
         auto *views=page->findChild<QTabWidget *>("nodeViews");

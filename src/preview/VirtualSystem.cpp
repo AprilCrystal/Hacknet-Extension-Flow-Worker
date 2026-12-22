@@ -34,6 +34,46 @@ QStringList entries(const Simulation::Volume &volume, QString directory)
 }
 }
 
+QStringList Simulation::completions(QString line) const
+{
+    const int split = line.indexOf(' ');
+    const auto verb = line.left(split).toLower();
+    QString prefix = line.left(split+1);
+    QStringList choices;
+    if (split < 0 || verb == "run") {
+        if (split < 0)
+            choices = {"help","scan","probe","connect","dc","ls","dir","pwd","cd","cat",
+                       "scp","rm","upload","clear","programs","ps","ram","kill","run"};
+        choices << "TraceFile.exe" << "MemView.exe" << "LinkScan.exe";
+        if (index.disk)
+            for (const auto &mod : index.disk->mods.entries)
+                if (mod.kind == "Executable" && !mod.name.contains(' ')) choices << mod.name;
+        for (const auto &owner : QStringList{"playercomp",currentNode()})
+            for (const auto &name : entries(volumes.value(owner),"/bin"))
+                if (name.endsWith(".exe",Qt::CaseInsensitive) && !name.contains(' ')) choices << name;
+    } else if (verb == "connect") {
+        choices << "playercomp" << "127.0.0.1";
+        for (const auto &id : shown)
+            if (!hidden.contains(id)) choices << id << network.nodes.value(id).ip;
+    } else if (verb == "kill") {
+        for (const auto &job : processes) choices << QString::number(job.pid);
+    } else if (QStringList{"ls","dir","cd","cat","rm","scp","upload","tracefile.exe"}.contains(verb)) {
+        const bool upload = verb == "upload";
+        const auto arg = line.mid(split+1);
+        const auto folder = arg.left(arg.lastIndexOf('/')+1);
+        prefix += folder;
+        const auto path = location(upload ? "/home" : cwd,folder);
+        for (const auto &name : entries(volumes.value(upload ? "playercomp" : currentNode()),path))
+            if (verb != "cd" || name.endsWith('/')) choices << name;
+    }
+    QStringList result;
+    for (const auto &name : choices)
+        if (!name.isEmpty() && (prefix+name).startsWith(line,Qt::CaseInsensitive)) result << prefix+name;
+    result.removeDuplicates();
+    result.sort(Qt::CaseInsensitive);
+    return result;
+}
+
 void Simulation::mount(const QString &id, const QString &path, const GameResource &doc)
 {
     auto &disk = volumes[id];
